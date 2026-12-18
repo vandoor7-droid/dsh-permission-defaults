@@ -1,0 +1,15 @@
+# Dependencies and package-manager state
+node_modules/
+.pnpm-store/
+
+# Logs, local configuration and runtime state
+*.log
+.env
+.env.*
+.dsh/
+
+# Editor and OS artifacts
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
