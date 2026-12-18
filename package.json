@@ -1,7 +1,6 @@
 {
   "name": "dsh-permission-auto-default",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "description": "Adds Auto review to the new-session default permission mode.",
   "license": "MIT",
