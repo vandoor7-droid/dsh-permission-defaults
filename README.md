@@ -6,13 +6,15 @@
 
 ## 安装
 
-需要可用的 DeepSeek Harness，并已启用 DSH 自带的自动审查集成（`@deepseek-ai/dsh-experimental-auto-review`，当前为实验特性）。通过 DSH CLI 安装到指定 profile（把 `desktop` 换成你实际使用的 profile，例如 `web`）：
+需要可用的 DeepSeek Harness，并已启用 DSH 自带的自动审查集成（`@deepseek-ai/dsh-experimental-auto-review`，当前为实验特性）。通过 DSH CLI 安装到 CLI 管理的 profile，例如 `web`：
 
 ```powershell
-dsh plugin --profile desktop add github:wxp203/dsh-permission-auto-default
+dsh plugin --profile web add github:wxp203/dsh-permission-auto-default
 ```
 
-也可以克隆后以本地目录方式安装：
+> DSH Desktop 使用的 `desktop` profile 由桌面应用独占管理，当前版本的 CLI 会拒绝对它操作。DSH Desktop 用户请克隆后按下面的本地目录方式安装。
+
+克隆后以本地目录方式安装：
 
 ```powershell
 git clone https://github.com/wxp203/dsh-permission-auto-default.git
