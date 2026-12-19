@@ -1,7 +1,9 @@
-# Bundle layer: one host entry whose volatile `defaultPreset` field stores the
-# user's chosen new-session permission mode. The Host half never writes the
-# official permission namespace, so no preset table is snapshotted into the
-# profile. The entry id is also the Settings namespace the browser row writes.
+# Bundle layer: one host entry whose volatile `defaultPreset` and
+# `defaultTeamMode` fields store the chosen new-session permission mode and
+# Agent Teams preference. The Host half never writes the official permission
+# namespace or the official Agent Teams deployment config; permission presets
+# are not snapshotted and team mode is saved only in each session's own log.
+# The entry id is also the Settings namespace the browser rows write.
 - insert:
     - id: permission-defaults
       name: dsh-permission-defaults

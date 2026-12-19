@@ -9,7 +9,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const fail = (message) => { console.error('pack check failed: ' + message); process.exit(1) }
 
 if (pkg.name !== 'dsh-permission-defaults') fail('unexpected package name')
-if (pkg.version !== '0.1.0') fail('unexpected package version')
+if (pkg.version !== '0.2.0') fail('unexpected package version')
 if (pkg.private === true) fail('package must be publishable')
 if (pkg.publishConfig?.access !== 'public') fail('publishConfig.access must be public')
 
@@ -28,7 +28,7 @@ const paths = files.map(entry => typeof entry === 'string' ? entry : entry.path)
 if (paths.length === 0) fail('pack produced no file list')
 
 const required = [
-  'package.json', 'index.js', 'client.js', 'lib/policy.js', 'cordis.patch.yml',
+  'package.json', 'index.js', 'client.js', 'lib/policy.js', 'lib/team-policy.js', 'cordis.patch.yml',
   'locale/zh.json', 'locale/en.json', 'icon.svg', 'README.md', 'CHANGELOG.md', 'LICENSE',
 ]
 for (const file of required) if (!paths.includes(file)) fail('missing required packed file: ' + file)

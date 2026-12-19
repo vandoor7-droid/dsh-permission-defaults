@@ -6,6 +6,9 @@
  * presets plus the official runtime Auto preset) and stores the chosen default
  * only in this plugin's own volatile config; it never writes the official
  * permission default, so no preset table is snapshotted into the profile.
+ * A second row stores the new-session Agent Teams preference in the same
+ * plugin-owned config form; the Host applies it through the public team
+ * service without touching the official deployment config.
  */
 
 window.__ModuleLoader__.load({
@@ -25,6 +28,10 @@ window.__ModuleLoader__.load({
     const FULL_ACCESS_PRESET = 'danger-full-access'
     const FOLLOW_VALUE = '__follow_official_default__'
     const CATALOG_EVENT = 'permission-presets/catalog-changed'
+    const TEAM_FOLLOW_VALUE = '__follow_official_team_default__'
+    const TEAM_ON_VALUE = 'on'
+    const TEAM_OFF_VALUE = 'off'
+    const TEAM_FIELD = 'defaultTeamMode'
 
     const en = {
       'title': 'Permission',
@@ -48,6 +55,12 @@ window.__ModuleLoader__.load({
       'auto.confirm.acknowledge': 'I understand these risks and want to continue',
       'auto.confirm.enable': 'Enable Auto review',
       'close': 'Close',
+      'team.title': 'Agent teamwork',
+      'team.description': 'Choose whether new sessions start with Agent Teams enabled. Enabling it provides shared task tools and team coordination instructions for complex work, with higher token usage.',
+      'team.followOfficial': 'Follow official default',
+      'team.on': 'On by default',
+      'team.off': 'Off by default',
+      'team.invalid': 'Saved setting is invalid; following the official default',
     }
 
     const zh = {
@@ -72,6 +85,12 @@ window.__ModuleLoader__.load({
       'auto.confirm.acknowledge': '我已了解这些风险，并愿意继续',
       'auto.confirm.enable': '启用自动审查',
       'close': '关闭',
+      'team.title': '智能体团队协作',
+      'team.description': '选择新会话默认是否开启智能体团队协作。开启后会启用共享任务板与团队协作指令，有助于处理复杂任务，但会增加 token 开销。',
+      'team.followOfficial': '跟随官方默认',
+      'team.on': '默认开启',
+      'team.off': '默认关闭',
+      'team.invalid': '已保存的设置无效，将跟随官方默认',
     }
 
     const BUILTIN_LABELS = {
@@ -281,6 +300,88 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function TeamDefaultRow(props) {
+      const t = typeof props.t === 'function' ? props.t : defaultTranslate
+      const ownForm = props.ownForm
+      const ownState = React.useSyncExternalStore(
+        listener => ownForm.subscribe(listener),
+        () => ownForm.getSnapshot(),
+      )
+
+      const [open, setOpen] = React.useState(false)
+      const [saving, setSaving] = React.useState(false)
+
+      const configured = ownState.value !== undefined && ownState.value !== null
+        && typeof ownState.value[TEAM_FIELD] === 'string'
+        ? ownState.value[TEAM_FIELD].trim()
+        : ''
+      const recognized = configured === '' || configured === TEAM_ON_VALUE || configured === TEAM_OFF_VALUE
+      const invalid = !recognized
+      const selectedId = invalid || configured === ''
+        ? TEAM_FOLLOW_VALUE
+        : configured === TEAM_ON_VALUE ? TEAM_ON_VALUE : TEAM_OFF_VALUE
+      const label = invalid
+        ? t('team.invalid')
+        : selectedId === TEAM_ON_VALUE
+          ? t('team.on')
+          : selectedId === TEAM_OFF_VALUE ? t('team.off') : t('team.followOfficial')
+
+      const writable = ownState.writable === true
+      const busy = saving || ownState.status === 'loading' || !writable
+
+      const applyMode = async (value) => {
+        setSaving(true)
+        try {
+          await ownForm.set(TEAM_FIELD, value)
+        } catch (_error) {
+          // The shared form reloads its Host state after a failed write.
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      if (ownState.status === 'unavailable') return null
+
+      const items = [
+        { id: TEAM_FOLLOW_VALUE, label: t('team.followOfficial') },
+        { id: TEAM_ON_VALUE, label: t('team.on') },
+        { id: TEAM_OFF_VALUE, label: t('team.off') },
+      ]
+
+      const onSelect = (id) => {
+        setOpen(false)
+        if (id === selectedId && !invalid) return
+        void applyMode(id === TEAM_FOLLOW_VALUE ? '' : id)
+      }
+
+      return h(React.Fragment, null,
+        h('style', { key: 'styles' }, ROW_CSS),
+        h('div', { className: 'dsh-pd-row' },
+          h('div', { className: 'dsh-pd-rowText' },
+            h('div', { className: 'dsh-pd-title' }, t('team.title')),
+            h('div', { className: 'dsh-pd-desc' }, t('team.description')),
+          ),
+          h(Menu, {
+            open,
+            onClose: () => { setOpen(false) },
+            items,
+            selectedId,
+            onSelect,
+            align: 'end',
+            portal: true,
+            anchor: h('button', {
+              type: 'button',
+              className: 'dsh-pd-selector',
+              'aria-haspopup': 'menu',
+              'aria-expanded': open,
+              disabled: busy,
+              onClick: () => { setOpen(value => !value) },
+            }, h('span', null, label), h(IconChevronDown, { className: 'dsh-pd-chevron' })),
+          }),
+        ),
+      )
+    }
+
     return {
       name: PACKAGE_NAME,
       inject: ['slots', 'configForms', 'locale', 'remote', 'remote.permissionPresets'],
@@ -332,6 +433,14 @@ window.__ModuleLoader__.load({
           locale: LOCALE_NS,
           inject: injected,
         }, PermissionRow))
+
+        ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
+          name: 'settings.general.group.display.item',
+          id: 'agent-team-default',
+          order: 1,
+          locale: LOCALE_NS,
+          inject: injected,
+        }, TeamDefaultRow))
       },
     }
   },

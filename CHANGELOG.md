@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-12-19
+
+- 在「设置 → 通用设置」新增「智能体团队协作」默认值行，可选择跟随官方默认、默认开启或默认关闭，偏好保存在插件自己的 `defaultTeamMode` 配置。
+- Host 在可选 `agentTeams` 服务就绪后注册新会话初始化：沿用权限默认值的新根会话口径，只通过公开 `isEnabled` / `setEnabled` 读写会话自己的团队模式，不直接写 `team/mode`，不改官方团队配置或 profile。
+- 显式默认关闭会在官方 `defaultEnabled: true` 已先开启的新根会话上写入关闭；选择跟随官方默认时完全不干预，官方初始化保持原样。
+- 新增团队策略与顺序/降级测试，补齐中英文界面、配置注释、README 和 0.2.0 打包校验。
+
 ## 0.1.0 — 2026-12-19
 
 - Fork `wxp203/dsh-permission-auto-default` at `fee9fab081a9845b3c5fbb9c3d16b05c14d3b216` (MIT).

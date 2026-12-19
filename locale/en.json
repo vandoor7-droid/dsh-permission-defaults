@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Default permission picker",
-    "description": "Choose any live permission preset as the default for new sessions, including Auto review and plugin-provided modes."
+    "title": "New-session defaults",
+    "description": "Choose the default permission preset and whether Agent Teams is enabled for new sessions. Permission choices include Auto review and plugin-provided modes."
   }
 }

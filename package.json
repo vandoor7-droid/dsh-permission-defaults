@@ -1,8 +1,8 @@
 {
   "name": "dsh-permission-defaults",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Choose any live DSH permission preset as the default for new sessions, including Auto review and plugin-provided modes, without snapshotting permission presets into the profile.",
+  "description": "Choose the default permission preset and whether Agent Teams is enabled for new DSH sessions, without snapshotting permission presets or changing official Agent Teams config.",
   "license": "MIT",
   "keywords": [
     "dsh-plugin",
@@ -10,7 +10,10 @@
     "dsh",
     "permission",
     "default-permission",
-    "auto-review"
+    "auto-review",
+    "agent-team",
+    "agent-teams",
+    "team-mode"
   ],
   "homepage": "https://github.com/vandoor7-droid/dsh-permission-defaults#readme",
   "repository": {
