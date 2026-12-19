@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Auto review default",
-    "description": "Adds Auto review to the new-session default permission mode."
+    "title": "Default permission picker",
+    "description": "Choose any live permission preset as the default for new sessions, including Auto review and plugin-provided modes."
   }
 }

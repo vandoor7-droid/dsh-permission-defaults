@@ -1,64 +1,68 @@
-# 自动审查默认权限
+# dsh-permission-defaults
 
-在 **设置 → 通用设置 → 权限** 的「选择新会话的默认权限模式」下拉中新增「自动审查」选项，与新建会话页面的权限选择器保持一致。
+为 DeepSeek Harness 选择新会话的默认权限模式。它直接读取当前运行中的权限目录，因此基础三档、官方实验性「自动审查」、第三方插件提供的「Auto mode」以及以后任何插件新增的权限模式都会自动出现在选择列表里，并可设为新会话默认。
 
-本插件不修改 DSH 自带包：它以更低的优先级接管自带的「权限」设置行（`settings.general.item` 同一个 `id`、`priority: -1`，最低优先级渲染），并把自己的偏好保存为宿主插件的一个 `volatile` 配置字段。
+> Forked from [wxp203/dsh-permission-auto-default](https://github.com/wxp203/dsh-permission-auto-default) @ `fee9fab`（MIT）。原项目只处理官方 Auto review 默认值；本 fork 将其改为通用的默认权限选择器，并去掉写入官方默认权限的路径。
 
-## 安装
+## 功能
 
-需要可用的 DeepSeek Harness，并已启用 DSH 自带的自动审查集成（`@deepseek-ai/dsh-experimental-auto-review`，当前为实验特性）。已发布到 npm。
+- 在「设置 → 通用设置 → 权限」接管官方默认权限行（同 id、更低优先级），不修改官方插件文件。
+- 选项来自实时权限目录的完整 `options`，而不是写死的预设表或仅配置预设的 `defaultOptions`。
+- 选择任意模式（包括官方 `auto` 与第三方 `auto-mode`）只写入本插件自己的 `defaultPreset` 配置，不调用官方权限设置写入，因此不会把当时的权限名单快照进 profile，也不会遮蔽以后新插件声明的模式。
+- 「跟随官方默认」清除本插件偏好，回到官方默认。
+- 仅影响真正新建的根会话；恢复、压缩、带种子分叉、委派子会话与无人值守任务保持原有权限。
+- 已保存的模式如果后来不可用（例如相应插件被停用），新会话自动回退到官方默认，界面显示不可用提示，不中断会话创建。
+- 保留风险确认：设置为「完全权限」或官方实验性「自动审查」时沿用确认提示。
 
-### DSH Desktop
+## 与官方权限设置的关系
 
-1. 在侧栏打开 **插件**，点击 **添加插件**（或从下拉菜单选择 **安装第三方插件**）。
-2. 输入包名 `dsh-permission-auto-default`，按需选择安装源（npm 官方源或中国大陆镜像源），点击 **安装**。
-3. 安装完成后点击 **立即启用**。如果关闭了对话框，可在 **已安装插件** 中打开该组合包的开关；如界面提示需要重启，请重启 DSH。
+官方权限设置行在保存默认权限时会把当前权限预设表一起写入 profile 的用户层覆盖；这份快照会遮蔽之后由其他插件新增的权限模式。本插件用两件事避免这个问题：
 
-也可以在本地目录安装。先克隆仓库并安装依赖：
+1. 偏好保存在自己的配置项中（不是官方 `permission.defaultPreset`）；
+2. 在新建根会话创建时，通过公开的权限服务把该会话切到所选模式。
 
-```powershell
-git clone https://github.com/wxp203/dsh-permission-auto-default.git
-cd dsh-permission-auto-default
-pnpm install
+本插件不修改宿主代码，也不修补官方设置页本身；它接管通用设置中的默认权限行。请不要同时手动编辑 profile 里的 `permission` 预设表。
+
+## 安装与启用
+
+- 由用户在 DSH 插件管理器中选择本地目录/tarball 或已发布 npm 包 `dsh-permission-defaults` 安装并启用。
+- 安装或更新后如界面提示需要重启，请完全退出并重新启动 DSH。
+- 选择默认权限后，下一个新开会话即按所选模式启动；已有会话不受影响。
+
+## 权限与生命周期说明
+
+- 本插件只写自己的配置，不修改官方 `permission` 覆盖，也不禁用任何权限模式。
+- 官方实验性「自动审查（EXP）」仅在官方 auto-review 集成启用时出现在列表中。
+- 第三方 `auto-mode` 仅在对应插件（如 `@log.li/dsh-automode`）已启用且其权限包可用时出现。
+- 某些插件（如上游 `@log.li/dsh-automode@0.18.3`）自身不支持运行中热切换；启用或停用这类插件后请完全重启 DSH，再继续使用已有会话。本插件不修改它们的行为。
+
+## 兼容性
+
+- 当前主要按 DSH `0.3.0-rc.4` 的公开设置槽 `settings.general.group.display.item` 与权限目录接口适配。
+- 宿主未来若调整设置槽或权限目录协议，需要相应验证/更新。
+
+## 卸载/回滚
+
+- 在插件管理器中停用或卸载本插件即可恢复官方默认权限行；本插件不会留下权限预设覆盖。
+- 若曾手动修改 profile，请恢复修改前的备份并完全重启 DSH。
+
+## 开发与验证
+
+```text
+pnpm install --frozen-lockfile
+pnpm run test        # 策略与插件静态检查（node --test）
+pnpm run pack:check  # 打包清单、隐私与必需文件检查
+pnpm run check       # 以上全部
 ```
 
-然后在 **添加插件** 中填入该目录的绝对路径，点击 **安装** → **立即启用**。以目录方式链接安装不会自动安装依赖，所以必须先执行 `pnpm install`。
+## 发布流程
 
-> `desktop` profile 由 DSH Desktop 独占管理，CLI 会拒绝 `dsh plugin --profile desktop ...`，请在桌面应用的插件页安装。
+- 本仓库支持 GitHub Actions 的 npm trusted publishing（OIDC，无需长期 npm token）。
+- **首次发布**：npm 的 Trusted Publisher 配置入口要求包已存在，因此需要先在本地用你的 npm 登录账号手动发布一次（例如 `npm publish --registry=https://registry.npmjs.org --access public`，按 npm 提示完成 2FA）。本仓库当前版本为 `0.1.0`；手动发布后不要再为同一版本推 tag（会因版本已存在而失败）。
+- **配置 Trusted Publisher**：首次发布后，在 npmjs.com 的 `dsh-permission-defaults` 包设置页 → Trusted Publisher → GitHub Actions，填写：`Organization or user: vandoor7-droid`、`Repository: dsh-permission-defaults`、`Workflow filename: release.yml`、`Environment name` 留空；在 Allowed actions 里允许 `npm publish`（按当前 npm 页面选择，工作流执行的是直接 `npm publish`）。
+- **后续自动发布**：把 `package.json` 升到下一个版本（如 `0.1.1`），提交并推送 `v0.1.1` tag；GitHub Actions 会跑 `pnpm run check`、OIDC 预检、发布 npm 并创建 GitHub Release。`workflow_dispatch` 只跑检查，不发布。
 
-### CLI 管理的 profile（例如 `web`）
+## 许可证与归属
 
-通过 DSH CLI 从 npm 安装：
-
-```powershell
-dsh plugin --profile web add dsh-permission-auto-default
-```
-
-也可以从 GitHub 源码安装：
-
-```powershell
-dsh plugin --profile web add github:wxp203/dsh-permission-auto-default
-```
-
-## 收录声明
-
-本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
-
-## 用法
-
-1. 打开 **设置 → 通用设置 → 权限**，选择 **自动审查（EXP）**，勾选风险确认。
-2. 之后新建的会话会以「自动审查」权限启动：无沙箱，每次工具调用前由当前模型做一次实验性审查，被拒绝的调用由你批准或拒绝。
-3. 选择其他模式后，新会话恢复为该模式；已存在的会话不受影响。
-
-## 实现要点
-
-- 偏好存放在本插件自己的设置命名空间 `permission-auto-default` 的 `enabled` 字段中（唯一字段，`volatile`，随 profile 配置持久化）。
-- 宿主半边监听 `agent/created`，只对 `source: 'startup'`（真正的新建）且偏好开启的会话调用权限域的公开写入路径 `permissionPresets.set(session, 'auto')`；恢复的会话保持自己已保存的权限。
-- 因此「自动审查」必须可用（`@deepseek-ai/dsh-experimental-auto-review` 处于启用状态）。该集成未加载时，新会话退回 `permission.defaultPreset`，不会报错中断创建。
-- 选择其他三种模式时，同时写入 `permission.defaultPreset` 并把本插件的开关关掉，保证卸载本插件后行为不回退到旧值。
-
-## 已知限制
-
-- 自动审查本身仍是实验特性：可能误放行或误拒绝，并且每次工具调用都会额外消耗一次模型请求的 token。
-- 子会话（子 agent）也按「新会话」处理，因此同样以自动审查启动。
-- 只在 Web/桌面 GUI 中提供该设置行；其他客户端仍可用 `/permission auto` 为当前会话切换。
+- MIT License。原项目 `dsh-permission-auto-default` by wxp203/chliny，fork 基线 commit `fee9fab081a9845b3c5fbb9c3d16b05c14d3b216`。
+- 原 `LICENSE` 保留；本 fork 的改动见 `CHANGELOG.md`。

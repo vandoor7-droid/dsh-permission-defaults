@@ -1,55 +1,81 @@
 /**
- * Host half of the new-session Auto review default.
+ * Host half of dsh-permission-defaults.
  *
- * `enabled` is a volatile plugin field, so the General settings row can write
- * it through the Host Settings service and the profile patch persists it.
- * While it is on, every freshly created Session (startup, not a resume) is
- * switched to the live `auto` permission preset before its first turn, so the
- * Auto review integration reviews that Session's tool calls. Resumed Sessions
- * keep the permission they stored. Without a live Auto integration the switch
- * fails and the Session keeps the configured default preset.
+ * The selected preset is stored only in this plugin's own volatile config
+ * field. It is intentionally never written to the official permission
+ * namespace, so saving a default cannot snapshot the live permission preset
+ * table into the user profile. For each genuinely new root session the host
+ * applies the selected preset through the public permissionPresets service.
  */
 
 import z from '@deepseek-ai/schemastery'
+import { decideSessionPreset } from './lib/policy.js'
 
 /** Package identity reported by the Loader entry. */
-export const name = 'dsh-permission-auto-default'
+export const name = 'dsh-permission-defaults'
 
 /** The permission domain owning the preset catalog this plugin writes through. */
 export const inject = ['permissionPresets']
 
-/** Settings namespace `permission-auto-default`; `enabled` is its one form field. */
+/** Settings namespace permission-defaults; defaultPreset is its one form field. */
 export const Config = z.object({
-  enabled: z.boolean().default(false).volatile(),
+  defaultPreset: z.string().default('').volatile(),
 })
 
 /**
- * Apply the preference to newly created Sessions.
- * @param ctx - plugin context carrying `permissionPresets`.
- * @param config - resolved plugin configuration; `enabled` is the live volatile value.
+ * Apply the configured default to newly created root sessions.
+ * @param {any} ctx - plugin context carrying permissionPresets.
+ * @param {{ defaultPreset: { get(): string } }} config - live plugin configuration.
  */
 export function apply(ctx, config) {
-  let reportedMissingAuto = false
+  const warned = new Set()
+  const warnOnce = (key, message) => {
+    if (warned.has(key)) return
+    warned.add(key)
+    try {
+      ctx.logger.warn(message)
+    } catch {
+      // Logging must never interfere with session creation.
+    }
+  }
 
   ctx.effect(() => ctx.on('agent/created', ({ agent, source }) => {
-    if (source !== 'startup') return
-    let enabled = false
+    let desired = ''
     try {
-      enabled = config.enabled.get() === true
-    } catch (_error) {
-      // Never let a configuration read break Session creation.
+      desired = config.defaultPreset.get()
+    } catch {
+      // Never let a configuration read break session creation.
       return
     }
-    if (!enabled) return
+    if (typeof desired !== 'string' || desired.trim() === '') return
+    desired = desired.trim()
+
+    const service = ctx.permissionPresets
+    let names
+    let current
+    try {
+      names = Array.from(service.names ?? [])
+      current = service.current(agent.session)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      warnOnce('inspect:' + desired, 'permission-defaults: could not inspect session permissions: ' + message)
+      return
+    }
+
+    const decision = decideSessionPreset({ source, session: agent.session, desired, names, current })
+    if (decision.action === 'unavailable') {
+      warnOnce('unavailable:' + desired, 'permission-defaults: preset "' + desired + '" is not available; new sessions keep the configured official default')
+      return
+    }
+    if (decision.action !== 'set') return
+
     try {
       // Public permission-domain write path: appends the preset identity and
-      // drives the sandbox/approval knobs. The Auto integration must be live.
-      ctx.permissionPresets.set(agent.session, 'auto')
+      // updates the session's sandbox/approval knobs.
+      service.set(agent.session, desired)
     } catch (error) {
-      if (reportedMissingAuto) return
-      reportedMissingAuto = true
       const message = error instanceof Error ? error.message : String(error)
-      ctx.logger.warn(`permission-auto-default: Auto review is unavailable for new sessions (${message}); they keep the configured default preset`)
+      warnOnce('set:' + desired, 'permission-defaults: could not apply preset "' + desired + '" (' + message + '); the new session keeps the official default')
     }
-  }, { prepend: true }), 'permission-auto-default: new-session default')
+  }, { prepend: true }), 'permission-defaults: new-session default')
 }

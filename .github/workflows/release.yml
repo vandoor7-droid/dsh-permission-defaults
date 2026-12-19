@@ -1,0 +1,111 @@
+name: Release
+
+# Publishing runs on GitHub's runners through npm trusted publishing (OIDC), so
+# no long-lived registry credential exists in this repository, on any machine,
+# or in GitHub secrets. Before the first tag, configure the trusted publisher on
+# npmjs.com for this package:
+#
+#   Package settings -> Trusted Publisher -> GitHub Actions
+#     Organization or user : vandoor7-droid
+#     Repository           : dsh-permission-defaults
+#     Workflow filename    : release.yml      (must match this file exactly)
+#     Environment          : (leave empty)
+#     Allowed actions      : enable direct `npm publish` (the workflow runs `npm publish`, not staged publish)
+#
+# npm expires a trusted-publisher configuration that is never used, so configure
+# it when a release is imminent rather than weeks ahead.
+
+on:
+  push:
+    tags: ['v*']
+  # A manual run rehearses the release gate and stops before publishing,
+  # so it can never push a version by accident.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # the OIDC token npm exchanges for a short-lived publish credential
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Require the tag to match package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+          echo "releasing ${version}"
+
+      # Trusted publishing needs npm >= 11.5.1; pin the 11.x line so a v12 runner
+      # image cannot change publish behavior underneath a release.
+      - name: Install a trusted-publishing-capable npm
+        run: |
+          npm install --global 'npm@^11.5.1'
+          npm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Release gate (tests and pack check)
+        run: pnpm run check
+
+      # Fail fast when the OIDC grant is missing or broken: without it npm cannot
+      # exchange a token for a short-lived publish credential, and the publish
+      # would surface a far less obvious authentication error instead.
+      - name: Confirm the OIDC grant for trusted publishing
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL}" ]; then
+            echo "::error::no OIDC request URL — add 'id-token: write' to this job's permissions"
+            exit 1
+          fi
+          status="$(curl -sS -o /tmp/oidc.json -w '%{http_code}' \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org")"
+          if [ "${status}" != "200" ]; then
+            echo "::error::OIDC token request failed with HTTP ${status}"
+            cat /tmp/oidc.json
+            exit 1
+          fi
+          node -e 'const j = require("/tmp/oidc.json"); if (typeof j.value !== "string" || j.value.split(".").length !== 3) { console.error("unexpected OIDC payload"); process.exit(1) } console.log("OIDC token issued for npm:registry.npmjs.org (" + j.value.length + " chars)")'
+
+      - name: Publish to npm with trusted publishing
+        if: github.ref_type == 'tag'
+        run: npm publish
+
+  release:
+    needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release for the tag that was published
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

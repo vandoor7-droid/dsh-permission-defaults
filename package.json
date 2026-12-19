@@ -1,23 +1,24 @@
 {
-  "name": "dsh-permission-auto-default",
-  "version": "1.0.0",
+  "name": "dsh-permission-defaults",
+  "version": "0.1.0",
   "type": "module",
-  "description": "Adds Auto review to the new-session default permission mode.",
+  "description": "Choose any live DSH permission preset as the default for new sessions, including Auto review and plugin-provided modes, without snapshotting permission presets into the profile.",
   "license": "MIT",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
     "dsh",
     "permission",
+    "default-permission",
     "auto-review"
   ],
-  "homepage": "https://github.com/wxp203/dsh-permission-auto-default#readme",
+  "homepage": "https://github.com/vandoor7-droid/dsh-permission-defaults#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wxp203/dsh-permission-auto-default.git"
+    "url": "git+https://github.com/vandoor7-droid/dsh-permission-defaults.git"
   },
   "bugs": {
-    "url": "https://github.com/wxp203/dsh-permission-auto-default/issues"
+    "url": "https://github.com/vandoor7-droid/dsh-permission-defaults/issues"
   },
   "main": "./index.js",
   "exports": {
@@ -29,12 +30,21 @@
   "files": [
     "index.js",
     "client.js",
+    "lib/*.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "pack:check": "node scripts/check-pack.mjs",
+    "check": "pnpm run test && pnpm run pack:check",
+    "prepack": "pnpm run test",
+    "prepublishOnly": "pnpm run test"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -46,5 +56,8 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "3.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

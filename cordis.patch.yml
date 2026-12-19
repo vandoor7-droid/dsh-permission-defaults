@@ -1,7 +1,8 @@
-# Bundle layer: one host entry whose volatile `enabled` field is the durable
-# "new sessions start in Auto review" preference. The entry id is also the
-# Settings namespace the browser row writes to, so keep the two in sync.
+# Bundle layer: one host entry whose volatile `defaultPreset` field stores the
+# user's chosen new-session permission mode. The Host half never writes the
+# official permission namespace, so no preset table is snapshotted into the
+# profile. The entry id is also the Settings namespace the browser row writes.
 - insert:
-    - id: permission-auto-default
-      name: dsh-permission-auto-default
+    - id: permission-defaults
+      name: dsh-permission-defaults
       config: {}
