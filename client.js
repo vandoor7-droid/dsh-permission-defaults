@@ -382,6 +382,108 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Reconcile the public session-list snapshot after a new root appears.
+     * Host initialization is authoritative; this only asks the official client
+     * service to pull the current list so consumers of projectionsBySession
+     * (notably dsh-better-sidebar's task board) observe an already-saved mode.
+     */
+    function installSessionListReconcile(ctx) {
+      ctx.inject(['sessions'], (scope) => {
+        scope.effect(() => {
+          const sessions = scope.sessions
+          if (typeof sessions?.refresh !== 'function'
+            || typeof sessions.list?.getSnapshot !== 'function'
+            || typeof sessions.list?.subscribe !== 'function') return
+
+          let stopped = false
+          let primed = false
+          let known = new Set()
+          let active = false
+          let followupRequested = false
+          let followupUsed = false
+          const pendingIds = new Set()
+
+          const hasTeamProjection = (snapshot, id) => {
+            const values = snapshot?.projectionsBySession?.[id]?.values
+            return values !== null && typeof values === 'object' && values.agentTeam !== undefined
+          }
+
+          const runRefresh = () => {
+            if (stopped || active) return
+            active = true
+            void Promise.resolve()
+              .then(() => sessions.refresh())
+              .catch(() => {})
+              .then(() => {
+                active = false
+                if (stopped) return
+                let missing = false
+                try {
+                  const snapshot = sessions.list.getSnapshot()
+                  for (const id of pendingIds) {
+                    if (!hasTeamProjection(snapshot, id)) { missing = true; break }
+                  }
+                } catch (_error) {
+                  missing = true
+                }
+                const again = followupRequested || missing
+                followupRequested = false
+                pendingIds.clear()
+                if (again && !followupUsed) {
+                  followupUsed = true
+                  runRefresh()
+                } else {
+                  followupUsed = false
+                }
+              })
+          }
+
+          const requestRefresh = (ids) => {
+            if (stopped) return
+            for (const id of ids) pendingIds.add(id)
+            if (active) {
+              followupRequested = true
+              return
+            }
+            followupUsed = false
+            runRefresh()
+          }
+
+          const scan = () => {
+            if (stopped) return
+            let snapshot
+            try { snapshot = sessions.list.getSnapshot() } catch (_error) { return }
+            if (snapshot === null || typeof snapshot !== 'object' || snapshot.phase !== 'ready') return
+            const ids = Array.isArray(snapshot.ids) ? snapshot.ids : []
+            if (!primed) {
+              known = new Set(ids)
+              primed = true
+              return
+            }
+            const addedRoots = []
+            for (const id of ids) {
+              if (known.has(id)) continue
+              known.add(id)
+              const row = snapshot.byId?.[id]
+              if (row === null || typeof row !== 'object') continue
+              if (row.origin === 'subagent' || row.origin === 'side' || row.parentId !== undefined) continue
+              addedRoots.push(id)
+            }
+            if (addedRoots.length > 0) requestRefresh(addedRoots)
+          }
+
+          const stop = sessions.list.subscribe(scan)
+          scan()
+          return () => {
+            stopped = true
+            pendingIds.clear()
+            stop()
+          }
+        }, 'permission-defaults: new-session list projection sync')
+      })
+    }
+
     return {
       name: PACKAGE_NAME,
       inject: ['slots', 'configForms', 'locale', 'remote', 'remote.permissionPresets'],
@@ -441,6 +543,8 @@ window.__ModuleLoader__.load({
           locale: LOCALE_NS,
           inject: injected,
         }, TeamDefaultRow))
+
+        installSessionListReconcile(ctx)
       },
     }
   },

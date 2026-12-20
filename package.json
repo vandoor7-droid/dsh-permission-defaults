@@ -1,6 +1,6 @@
 {
   "name": "dsh-permission-defaults",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Choose the default permission preset and whether Agent Teams is enabled for new DSH sessions, without snapshotting permission presets or changing official Agent Teams config.",
   "license": "MIT",

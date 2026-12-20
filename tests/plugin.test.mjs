@@ -325,7 +325,7 @@ test('plugin metadata, bundle patch, client and locales are aligned', () => {
   const root = new URL('..', import.meta.url)
   const pkg = JSON.parse(fs.readFileSync(new URL('package.json', root), 'utf8'))
   assert.equal(pkg.name, 'dsh-permission-defaults')
-  assert.equal(pkg.version, '0.2.0')
+  assert.equal(pkg.version, '0.2.1')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
@@ -355,6 +355,9 @@ test('plugin metadata, bundle patch, client and locales are aligned', () => {
   assert.match(client, /team\.on/)
   assert.match(client, /team\.off/)
   assert.match(client, /ownForm\.set\(TEAM_FIELD, value\)/)
+  assert.match(client, /ctx\.inject\(\['sessions'\]/)
+  assert.match(client, /sessions\.refresh\(\)/)
+  assert.match(client, /permission-defaults: new-session list projection sync/)
   assert.doesNotMatch(client, /setEnabled|team\/mode|defaultEnabled/)
 
   for (const lang of ['zh', 'en']) {
