@@ -9,7 +9,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const fail = (message) => { console.error('pack check failed: ' + message); process.exit(1) }
 
 if (pkg.name !== 'dsh-permission-defaults') fail('unexpected package name')
-if (pkg.version !== '0.2.2') fail('unexpected package version')
+if (pkg.version !== '0.2.3') fail('unexpected package version')
 if (pkg.private === true) fail('package must be publishable')
 if (pkg.publishConfig?.access !== 'public') fail('publishConfig.access must be public')
 

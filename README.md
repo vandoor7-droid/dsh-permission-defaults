@@ -6,7 +6,7 @@
 
 ## 功能
 
-- 在「设置 → 通用设置 → 权限」接管官方默认权限行（同 id、更低优先级），不修改官方插件文件。
+- 在「设置 → 通用设置 → 权限」接管官方默认权限行（同 id、更低优先级），不修改官方插件文件。v0.2.3 起同时适配旧的 `settings.general.item` 与新的 `settings.general.group.display.item`：新版分组槽位优先，旧槽位仅作互斥回退，不会重复显示两套行（见下方「兼容性」）。
 - 选项来自实时权限目录的完整 `options`，而不是写死的预设表或仅配置预设的 `defaultOptions`。
 - 选择任意模式（包括官方 `auto` 与第三方 `auto-mode`）只写入本插件自己的 `defaultPreset` 配置，不调用官方权限设置写入，因此不会把当时的权限名单快照进 profile，也不会遮蔽以后新插件声明的模式。
 - 「跟随官方默认」清除本插件偏好，回到官方默认。
@@ -76,7 +76,11 @@
 
 ## 兼容性
 
-- 当前主要按 DSH `0.3.0-rc.4` 的公开设置槽 `settings.general.group.display.item`、权限目录接口、`agentTeams` 服务，以及客户端公开的 `sessions.list` / `sessions.refresh()` 适配。
+- 设置页已在隔离无头 lab 实测 **DSH `0.2.2-rc.5`** 与 **DSH `0.3.0-rc.4`**（模型端点仅为本地 route-probe 假 key，virtual / 零真实额度消耗；证据 `.dsh/lab-evidence/v0.2.3/`，已忽略、不进包）。实测之外的版本未逐一验证。
+  - `0.2.2-rc.5` 只渲染 `settings.general.item`：本插件向它注册两条同 id、`priority: -1` 的回退行，权限行按旧 SlotCore 的 priority/order 排序遮蔽官方 priority-0 权限行，团队行独立显示。
+  - `0.3.0-rc.4` 同时声明分组槽位与旧槽位：现代 `settings.general.group.display.item` 为唯一可见来源；现代槽位生效时共享 `groupedSettings=true`，旧槽位包装返回 `null`，所以只出现一组两行。
+  - 互斥由现代槽位注册生命周期驱动：声明时置 `true`，撤销/清理时先置 `false` 再注销现代两行，旧包装立即恢复渲染；热重载或再次声明后旧包装重新隐藏。这里只操作本插件注册的槽位和自有配置，不依赖也不写官方权限/团队字段。
+- 其余运行机制仍按 DSH `0.3.0-rc.4` 的公开权限目录接口、`agentTeams` 服务，以及客户端公开的 `sessions.list` / `sessions.refresh()` 适配。
 - 团队默认值依赖官方的 `agent/created` 串行初始化顺序和 `agentTeams.setEnabled` 的刷盘语义；列表调和针对 `dsh-better-sidebar@0.35.1` 读取列表快照的行为，不依赖其私有实现。宿主未来若调整这些协议或权限目录接口，需要相应验证/更新。
 - 宿主因外部插件频繁写入 profile 而重组时，会对存活 agents 反复发出 `agent/created`；本插件的诊断与幂等重申只覆盖自己的默认值逻辑，不改动官方或其他插件的行为。
 

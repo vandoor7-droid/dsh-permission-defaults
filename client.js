@@ -32,6 +32,11 @@ window.__ModuleLoader__.load({
     const TEAM_ON_VALUE = 'on'
     const TEAM_OFF_VALUE = 'off'
     const TEAM_FIELD = 'defaultTeamMode'
+    // DSH 0.3 groups General settings and renders this slot. DSH 0.2.2-rc.5
+    // (and the legacy General group still rendered by 0.3) uses the older
+    // flat slot name. The grouped slot is preferred when both are declared.
+    const MODERN_SETTINGS_SLOT = 'settings.general.group.display.item'
+    const LEGACY_SETTINGS_SLOT = 'settings.general.item'
 
     const en = {
       'title': 'Permission',
@@ -143,6 +148,20 @@ window.__ModuleLoader__.load({
       '.dsh-pd-selector:disabled{cursor:default}',
       '.dsh-pd-chevron{flex:none}',
     ].join('')
+
+    // A legacy-slot copy stays mounted only while the grouped settings slot is
+    // unavailable. Both slots are rendered by DSH 0.3, so the legacy copy must
+    // step aside there or the same two rows would appear twice. Only the
+    // wrapper owns the conditional hook; Row mounts and unmounts normally.
+    function hideWhenGrouped(Row) {
+      return function LegacySettingsRow(props) {
+        const grouped = React.useSyncExternalStore(
+          listener => props.groupedSettings.subscribe(listener),
+          () => props.groupedSettings.getSnapshot(),
+        )
+        return grouped ? null : h(Row, props)
+      }
+    }
 
     function PermissionRow(props) {
       const t = typeof props.t === 'function' ? props.t : defaultTranslate
@@ -567,24 +586,66 @@ window.__ModuleLoader__.load({
           refreshCatalog,
         })
 
-        ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
-          name: 'settings.general.group.display.item',
-          id: 'permission',
-          order: 0,
-          // Lowest priority renders for a reused id, so this shadows the
-          // shipped row instead of colliding with it.
-          priority: -1,
-          locale: LOCALE_NS,
-          inject: injected,
-        }, PermissionRow))
+        // True while the grouped settings slot is declared. The legacy-slot
+        // copies subscribe to this store and render nothing meanwhile.
+        const groupedSettings = createStore(false)
 
-        ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
-          name: 'settings.general.group.display.item',
-          id: 'agent-team-default',
-          order: 1,
-          locale: LOCALE_NS,
-          inject: injected,
-        }, TeamDefaultRow))
+        ctx.slots.inject(MODERN_SETTINGS_SLOT, () => {
+          groupedSettings.set(true)
+          const stopPermission = ctx.slots.register({
+            name: MODERN_SETTINGS_SLOT,
+            id: 'permission',
+            order: 0,
+            // Lowest priority renders for a reused id, so this shadows the
+            // shipped row instead of colliding with it.
+            priority: -1,
+            locale: LOCALE_NS,
+            inject: injected,
+          }, PermissionRow)
+          const stopTeam = ctx.slots.register({
+            name: MODERN_SETTINGS_SLOT,
+            id: 'agent-team-default',
+            order: 1,
+            locale: LOCALE_NS,
+            inject: injected,
+          }, TeamDefaultRow)
+          return () => {
+            groupedSettings.set(false)
+            stopTeam()
+            stopPermission()
+          }
+        })
+
+        const legacyInjected = () => ({ ...injected(), groupedSettings })
+        const LegacyPermissionRow = hideWhenGrouped(PermissionRow)
+        const LegacyTeamDefaultRow = hideWhenGrouped(TeamDefaultRow)
+
+        // Compatibility fallback for DSH 0.2.2-rc.5 (and any host where the
+        // grouped slot is unavailable). Same ids and shadowing priority as the
+        // modern registration; wrappers hide these rows on hosts that render
+        // the grouped slot.
+        ctx.slots.inject(LEGACY_SETTINGS_SLOT, () => {
+          const stopPermission = ctx.slots.register({
+            name: LEGACY_SETTINGS_SLOT,
+            id: 'permission',
+            order: 0,
+            priority: -1,
+            locale: LOCALE_NS,
+            inject: legacyInjected,
+          }, LegacyPermissionRow)
+          const stopTeam = ctx.slots.register({
+            name: LEGACY_SETTINGS_SLOT,
+            id: 'agent-team-default',
+            order: 1,
+            priority: -1,
+            locale: LOCALE_NS,
+            inject: legacyInjected,
+          }, LegacyTeamDefaultRow)
+          return () => {
+            stopTeam()
+            stopPermission()
+          }
+        })
 
         installSessionListReconcile(ctx)
       },

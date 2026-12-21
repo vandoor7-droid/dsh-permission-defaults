@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3 — 2026-12-22
+
+- 修复旧版 DSH 设置页完全不显示本插件的问题。根因：DSH `0.2.2-rc.5` 只声明并渲染 `settings.general.item`，而 v0.2.2 只向新版 `settings.general.group.display.item` 注册；旧版对未声明的槽位只等待、不执行回调，因此权限和团队两行都没有机会挂载。
+- 客户端采用「现代槽位优先、旧槽位守卫回退」：新版分组槽位仍注册原始 `PermissionRow` / `TeamDefaultRow`（同 `permission` id、`priority: -1`），并在生效时把共享 `groupedSettings` 置为 `true`；旧槽位同时注册同 id、同优先级的包装回退行，只有 `groupedSettings` 为 `false` 时渲染真实行，现代槽位生效时返回 `null`，避免新版同时声明两个槽位时出现两套界面。
+- 现代槽位撤销或热重载清理时先把 `groupedSettings` 置回 `false` 再注销现代两行，旧包装随即接管；再次声明现代槽位后旧包装重新隐藏。旧行沿用相同公开注入（`ownForm` / `catalog` / `refreshCatalog`），只额外接收 `groupedSettings`；Host 行为、官方权限/团队配置、第三方包和 desktop profile 均不改动。
+- 新增 `tests/client-slots.test.mjs`（8 项）：仅旧槽位时两条注册与真实渲染、旧 `permission` 行按 priority/order 遮蔽官方 priority-0 行、双槽位/旧后新/撤销后重建时互斥切换、现代与旧槽位注入面、卸载清理；同步更新静态契约、版本与打包校验。全量 `npm test` 56/56 通过，`scripts/check-pack.mjs` 通过。
+- 隔离 lab 实测（全程无头 Edge + 本地 route-probe 假 key，**virtual / 零真实额度消耗**；两版 route-probe 日志均为 0 字节、0 次模型请求），证据在仓库忽略目录 `.dsh/lab-evidence/v0.2.3/`，不进入 npm 包：
+  - DSH `0.2.2-rc.5`（旧槽位）：`rc5-report.json` 26/26 断言通过；`rc5-settings-general.png`、`rc5-settings-applied.png`；`rc5-route-probe.jsonl`、`rc5-host.out`、`rc5-host.err`。设置页恰为 2 个 `.dsh-pd-row`，权限说明只出现一套；真实点选「仅可查看」「默认开启」后仅本插件配置落为 `defaultPreset: read-only`、`defaultTeamMode: on`，新根会话日志记录 `permission/preset=read-only`、`team/mode{enabled:true}`。
+  - DSH `0.3.0-rc.4`（现代槽位优先）：`rc4-report.json` 26/26 断言通过；`rc4-settings-general.png`、`rc4-settings-applied.png`；`rc4-route-probe.jsonl`、`rc4-host.out`、`rc4-host.err`。仅呈现一组 2 行，无重复；同样完成上述真实写入与新根会话日志验证。两版浏览器运行时异常均为 0、Host stderr 均为空。
+- 实测兼容范围仅 `0.2.2-rc.5` 与 `0.3.0-rc.4`；其他 RC 未逐版本测量，不作兼容推断。
+
 ## 0.2.2 — 2026-12-21
 
 - 新增 Host 侧「再宣告风暴」诊断（`lib/reannounce.js` + `index.js`）：同一未 seeded 根会话在 10 分钟滑窗内第 3 次收到 `agent/created`（`startup`/`clear`）时，按会话告警一次「possible host recomposition detected」并写明会话 id、次数与窗口；同一连续风暴不重复告警，窗口排空后重新布防，最多跟踪 256 个会话，回调与日志异常全部隔离。诊断只观察，不改变默认值判定、不写会话状态。
