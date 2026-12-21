@@ -325,7 +325,7 @@ test('plugin metadata, bundle patch, client and locales are aligned', () => {
   const root = new URL('..', import.meta.url)
   const pkg = JSON.parse(fs.readFileSync(new URL('package.json', root), 'utf8'))
   assert.equal(pkg.name, 'dsh-permission-defaults')
-  assert.equal(pkg.version, '0.2.1')
+  assert.equal(pkg.version, '0.2.2')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
@@ -358,7 +358,14 @@ test('plugin metadata, bundle patch, client and locales are aligned', () => {
   assert.match(client, /ctx\.inject\(\['sessions'\]/)
   assert.match(client, /sessions\.refresh\(\)/)
   assert.match(client, /permission-defaults: new-session list projection sync/)
+  assert.match(client, /const observedOn = new Set\(\)/)
+  assert.match(client, /const healing = new Set\(\)/)
+  assert.match(client, /observedOn\.has\(id\) && !healing\.has\(id\)/)
   assert.doesNotMatch(client, /setEnabled|team\/mode|defaultEnabled/)
+
+  const host = fs.readFileSync(new URL('index.js', root), 'utf8')
+  assert.match(host, /createReannouncementWatch/)
+  assert.match(host, /possible host recomposition detected/)
 
   for (const lang of ['zh', 'en']) {
     const dict = JSON.parse(fs.readFileSync(new URL('locale/' + lang + '.json', root), 'utf8'))

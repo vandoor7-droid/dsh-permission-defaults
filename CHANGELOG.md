@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 — 2026-12-21
+
+- 新增 Host 侧「再宣告风暴」诊断（`lib/reannounce.js` + `index.js`）：同一未 seeded 根会话在 10 分钟滑窗内第 3 次收到 `agent/created`（`startup`/`clear`）时，按会话告警一次「possible host recomposition detected」并写明会话 id、次数与窗口；同一连续风暴不重复告警，窗口排空后重新布防，最多跟踪 256 个会话，回调与日志异常全部隔离。诊断只观察，不改变默认值判定、不写会话状态。
+- 新增 `tests/reannounce.test.mjs`（5 项观察器单元测试 + 5 项经真实 `apply` 的风暴整合测试）：模拟每分钟重组时官方先把预设重置为 `danger-full-access/never`，断言本插件每次把预设重申回配置值、当前已匹配时零写入、默认开启的团队模式只写一次 `true` 且绝不写 `false`、非资格会话不计数、日志抛错不阻断默认值写入。
+- 客户端列表对账增强（`client.js`）：首次 `ready` 基线同时记录根会话的 `agentTeam.enabled === true`；此后只有「先前观察到开启、随后列表快照中的 `agentTeam` 变为 `undefined`」的根会话才补拉公开只读 `sessions.refresh()`。显式 `enabled: false`（用户关闭）与从未观察到开启的会话绝不触发；缺失期间沿用单飞与最多一次确认补刷，持续缺失则保持静默，值恢复后重新布防。仍不写 `team/mode`、不调用 `setEnabled`。
+- 新增 5 项客户端回归测试（`tests/client-reconcile.test.mjs` 共 13 项）并更新打包校验、版本与静态断言。
+- 边界：本版是对外部 `settings.update` 周期性触发宿主重组的插件侧防护与诊断，不阻止重组本身，不改变官方权限服务重启时的行为；若现场「开关变关」实为显式/缺省 `false` 而非缺失，本版不会改写它。真实桌面 GUI 未在本轮验收。
+
 ## 0.2.1 — 2026-12-20
 
 - 修复默认开启团队协作后，侧边栏任务管理页（`dsh-better-sidebar`）首次不显示「团队任务板」、手动关闭再开启才恢复的问题。

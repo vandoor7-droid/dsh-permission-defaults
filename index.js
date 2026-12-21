@@ -11,7 +11,8 @@
  */
 
 import z from '@deepseek-ai/schemastery'
-import { decideSessionPreset } from './lib/policy.js'
+import { decideSessionPreset, isEligibleNewRoot } from './lib/policy.js'
+import { createReannouncementWatch } from './lib/reannounce.js'
 import { decideSessionTeam, teamModeAlreadyMatches } from './lib/team-policy.js'
 
 /** Package identity reported by the Loader entry. */
@@ -46,7 +47,34 @@ export function apply(ctx, config) {
     }
   }
 
+  // Observation only: a repeated agent/created for the same unseeded root
+  // means the host re-announced live agents (for example after a profile
+  // recomposition). Defaults are still decided and written exactly as below;
+  // this watch only makes the repetition visible to the operator.
+  const reannouncements = createReannouncementWatch({
+    onStorm({ sessionId, count, windowMs }) {
+      try {
+        ctx.logger.warn('permission-defaults: possible host recomposition detected: root session \"' + sessionId + '\" was announced ' + count + ' times within ' + windowMs + ' ms; new-session defaults are re-evaluated on each announcement')
+      } catch {
+        // Diagnostics must never interfere with session creation.
+      }
+    },
+  })
+  ctx.effect(() => () => reannouncements.dispose(), 'permission-defaults: re-announcement diagnostics')
+  const observeAnnouncement = (agent, source) => {
+    try {
+      const session = agent?.session
+      if (!isEligibleNewRoot({ source, session })) return
+      const id = session?.id
+      if (typeof id !== 'string' || id === '') return
+      reannouncements.observe(id)
+    } catch {
+      // Observation is optional and never affects initialization.
+    }
+  }
+
   ctx.effect(() => ctx.on('agent/created', ({ agent, source }) => {
+    observeAnnouncement(agent, source)
     let desired = ''
     try {
       desired = config.defaultPreset.get()

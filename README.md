@@ -14,7 +14,8 @@
 - 两项默认值都只影响真正新建的根会话：`startup` / `clear` 创建、头部可读、未 seeded、非委派子会话。恢复、压缩、带种子分叉、子代理与无人值守任务保持原样。
 - 已保存的权限模式如果后来不可用（例如相应插件被停用），新会话自动回退到官方默认，界面显示不可用提示，不中断会话创建。团队偏好若是无法识别的非空值，则只告警一次并回到官方默认行为。
 - 保留风险确认：设置为「完全权限」或官方实验性「自动审查」时沿用确认提示。
-- 为兼容侧边栏任务管理页，新根会话出现后会通过官方公开的客户端 `sessions.refresh()` 做一次只读列表投影同步；不改变会话的团队状态，详见下文。
+- 为兼容侧边栏任务管理页，新根会话出现后会通过官方公开的客户端 `sessions.refresh()` 做一次只读列表投影同步；若先前观察到开启的根会话其 `agentTeam` 投影在快照中消失，也会做有界补拉；不改变会话的团队状态，详见下文。
+- Host 侧只读观察同一未 seeded 根会话的重复 `agent/created` 再宣告（例如外部插件周期性 `settings.update` 导致宿主重组）：10 分钟滑窗内第 3 次起按会话告警一次，只用于诊断，不改变默认值的判定与写入。详见下文「宿主重组时的诊断与防护」。
 
 ## 与官方权限设置的关系
 
@@ -47,9 +48,18 @@
 
 - 通过可选的公开客户端 `sessions` 服务订阅 `sessions.list`；首次列表就绪只记录历史会话作为基线，不刷新历史。
 - 之后只为新出现的根会话（排除 subagent、side 线程与带 `parentId` 的子项）调用公开的 `sessions.refresh()`。同批新增合并处理；若刷新期间又有新根会话，或一次刷新仍没带回 `agentTeam` 投影，则在结束后最多补刷一次；异常静默，插件卸载即停止。
+- 对已经存在的根会话，首次就绪快照与后续快照会把投影明确为 `agentTeam.enabled === true` 的根记入观察集。只有「先前观察到开启、随后快照里 `agentTeam` 变为 `undefined`（缺失）」的根会话才触发补拉，同样并入现有的合并、单飞与最多一次确认补刷：持续缺失时保持静默，一次缺失缺口最多首发一次加一次确认；快照再次给出定义值（不论开关）后解除保护并重新布防。显式 `enabled: false`（用户主动关闭或 Host 明确回答关闭）会清除观察且永不触发补拉，从未观察到开启的根、子代理、side 线程与带 `parentId` 的子项不处理。
 - Host 仍只通过 `agentTeams.setEnabled` 初始化；不额外写 `team/mode`、不延迟首次模型步骤、不修改官方或第三方包。该调和始终启用，因此「跟随官方默认」且官方配置了 `defaultEnabled: true` 时也适用。
 
 官方会话面板的「共享任务」分栏只在已有任务或投影失败时显示；团队已开启但尚无任务时隐藏属于官方既定行为。第三方任务管理页的「团队任务板」在团队存在但零任务时会显示标题、成员和空任务提示。当前版本的修复通过离线客户端夹具验证；真实任务管理页首次打开即显示仍需在安装新版后目检。
+
+## 宿主重组时的诊断与防护
+
+当外部插件周期性地通过 `settings.update` 写回带新时间戳的读数（例如额度遥测）时，宿主会对 profile 做整树重对账，并重新宣告存活的未 seeded 根会话。本插件无法也不应阻止这类重组，但可以做两件事：保证默认值在每次重申后仍然正确，以及让这种异常节律可见。
+
+- **每次重申都收敛到配置值**：权限预设偏离配置值时通过公开的 `permissionPresets.set` 再写一次；已匹配时零写入。团队模式仅在 `agentTeams.isEnabled` 不匹配时经 `setEnabled` 写一次，绝不重复追加，也不会写入 `enabled:false`（除非配置本身是「默认关闭」）。
+- **再宣告风暴诊断**：只统计符合新会话口径（`startup` / `clear`、未 seeded、非委派子会话）且带非空字符串 `session.id` 的 `agent/created`。同一会话在 `600000 ms`（10 分钟）滑窗内第 `3` 次宣告时，按会话调用一次 `logger.warn`：`permission-defaults: possible host recomposition detected: root session "<id>" was announced <count> times within <windowMs> ms; new-session defaults are re-evaluated on each announcement`。同一连续风暴只告警一次；安静到滑窗排空后下一次风暴可再次告警；最多同时跟踪 `256` 个会话，超出按插入顺序淘汰最旧条目。观察器、`logger.warn` 或配置读取的任何异常都不会中断会话创建。
+- **边界**：诊断只让节律可见，不减少重组次数。官方权限服务在重启时会先把未 seeded 根会话的预设写成 `danger-full-access` / `never`，本插件随后才纠回 `auto` / `ask`；这段约数十毫秒的窗口本版并未消除。若现场团队开关「变为关」的实际原因是 Host 明确给出 `enabled:false` 或客户端缺省值而非投影缺失，本版的只读对账不会改写它。
 
 ## 安装与启用
 
@@ -68,6 +78,7 @@
 
 - 当前主要按 DSH `0.3.0-rc.4` 的公开设置槽 `settings.general.group.display.item`、权限目录接口、`agentTeams` 服务，以及客户端公开的 `sessions.list` / `sessions.refresh()` 适配。
 - 团队默认值依赖官方的 `agent/created` 串行初始化顺序和 `agentTeams.setEnabled` 的刷盘语义；列表调和针对 `dsh-better-sidebar@0.35.1` 读取列表快照的行为，不依赖其私有实现。宿主未来若调整这些协议或权限目录接口，需要相应验证/更新。
+- 宿主因外部插件频繁写入 profile 而重组时，会对存活 agents 反复发出 `agent/created`；本插件的诊断与幂等重申只覆盖自己的默认值逻辑，不改动官方或其他插件的行为。
 
 ## 卸载/回滚
 
@@ -84,14 +95,14 @@ pnpm run pack:check  # 打包清单、隐私与必需文件检查
 pnpm run check       # 以上全部
 ```
 
-也可不经 pnpm 直接运行 `node --test "tests/*.test.mjs"` 与 `node scripts/check-pack.mjs`。测试覆盖权限与团队策略、官方初始化先于本插件默认值、失败降级、设置行静态契约，以及客户端新根会话的列表投影调和（历史基线、合并、in-flight 追赶、失败与卸载清理）；真实设置页、任务管理页与新会话菜单由安装后的桌面环境验证。
+也可不经 pnpm 直接运行 `node --test "tests/*.test.mjs"` 与 `node scripts/check-pack.mjs`。测试覆盖权限与团队策略、官方初始化先于本插件默认值、失败降级、设置行静态契约、再宣告风暴下预设与团队默认的收敛及诊断告警（观察器窗口、重新布防、会话上限、异常隔离），以及客户端列表投影调和（历史基线、新根合并、in-flight 追赶、失败与卸载清理，缺失投影的有界自愈与显式关闭不触碰）；真实设置页、任务管理页与新会话菜单由安装后的桌面环境验证。
 
 ## 发布流程
 
 - 本仓库支持 GitHub Actions 的 npm trusted publishing（OIDC，无需长期 npm token）。
-- **首次发布**：npm 的 Trusted Publisher 配置入口要求包已存在，因此需要先在本地用你的 npm 登录账号手动发布一次（例如 `npm publish --registry=https://registry.npmjs.org --access public`，按 npm 提示完成 2FA）。本仓库当前版本为 `0.2.1`；手动发布后不要再为同一版本推 tag（会因版本已存在而失败）。
+- **首次发布**：npm 的 Trusted Publisher 配置入口要求包已存在，因此需要先在本地用你的 npm 登录账号手动发布一次（例如 `npm publish --registry=https://registry.npmjs.org --access public`，按 npm 提示完成 2FA）。本仓库当前版本为 `0.2.2`；手动发布后不要再为同一版本推 tag（会因版本已存在而失败）。
 - **配置 Trusted Publisher**：首次发布后，在 npmjs.com 的 `dsh-permission-defaults` 包设置页 → Trusted Publisher → GitHub Actions，填写：`Organization or user: vandoor7-droid`、`Repository: dsh-permission-defaults`、`Workflow filename: release.yml`、`Environment name` 留空；在 Allowed actions 里允许 `npm publish`（按当前 npm 页面选择，工作流执行的是直接 `npm publish`）。
-- **后续自动发布**：把 `package.json` 升到下一个版本（如 `0.2.2`），提交并推送 `v0.2.2` tag；GitHub Actions 会跑 `pnpm run check`、OIDC 预检、发布 npm 并创建 GitHub Release。`workflow_dispatch` 只跑检查，不发布。
+- **后续自动发布**：把 `package.json` 升到下一个版本（如 `0.2.3`），提交并推送 `v0.2.3` tag；GitHub Actions 会跑 `pnpm run check`、OIDC 预检、发布 npm 并创建 GitHub Release。`workflow_dispatch` 只跑检查，不发布。
 
 ## 许可证与归属
 

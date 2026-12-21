@@ -270,3 +270,85 @@ test('missing sessions service is optional and leaves settings registration inta
   assert.equal(h.refreshCalls.length, 0)
   await h.dispose()
 })
+const projectionOn = { values: { agentTeam: { enabled: true, tasks: [] } }, state: 'ready', error: null }
+const projectionOff = { values: { agentTeam: { enabled: false, tasks: [] } }, state: 'ready', error: null }
+
+test('a previously-on root whose projection vanishes is healed once and re-armed after it returns', async () => {
+  const restore = async ({ store }) => {
+    const snapshot = store.getSnapshot()
+    store.set({ ...snapshot, projectionsBySession: { ...snapshot.projectionsBySession, old: projectionOn } })
+  }
+  const h = createHarness({ initial: list(['old'], 'ready', { old: projectionOn }), refresh: restore })
+
+  // Simulate a reconnect clearing the list snapshot's projections.
+  h.store.set(list(['old'], 'ready', {}))
+  await tick(); await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 1)
+  assert.equal(h.store.getSnapshot().projectionsBySession.old.values.agentTeam.enabled, true)
+
+  // Once the value is back, another disappearance starts a new bounded heal.
+  h.store.set(list(['old'], 'ready', {}))
+  await tick(); await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 2)
+  assert.equal(h.store.getSnapshot().projectionsBySession.old.values.agentTeam.enabled, true)
+})
+
+test('an explicit off is authoritative: never refreshed, and a later gap is not a regression', async () => {
+  const h = createHarness({ initial: list(['old'], 'ready', { old: projectionOn }), refresh: refreshWithTeam })
+  h.store.set(list(['old'], 'ready', { old: projectionOff }))
+  await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 0)
+
+  h.store.set(list(['old'], 'ready', {}))
+  await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 0)
+})
+
+test('roots never observed on are not healed when their projection is missing', async () => {
+  const h = createHarness({ initial: list(['quiet', 'other']), refresh: refreshWithTeam })
+  h.store.set(list(['quiet', 'other'], 'ready', {
+    quiet: projectionOff,
+    other: { values: {}, state: 'ready', error: null },
+  }))
+  await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 0)
+
+  h.store.set(list(['quiet', 'other'], 'ready', {}))
+  await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 0)
+})
+
+test('a persistent missing projection costs one pull plus one confirmation and then stays quiet', async () => {
+  const h = createHarness({ initial: list(['old'], 'ready', { old: projectionOn }) })
+  h.store.set(list(['old'], 'ready', {}))
+  await tick(); await tick(); await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 2)
+
+  h.store.set(list(['old'], 'ready', {}))
+  await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 2)
+
+  // The value comes back without our help (e.g. a fresh Host baseline).
+  h.store.set(list(['old'], 'ready', { old: projectionOn }))
+  await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 2)
+
+  // It may then go missing again and earn one new bounded wave.
+  h.store.set(list(['old'], 'ready', {}))
+  await tick(); await tick(); await tick(); await tick(); await tick()
+  assert.equal(h.refreshCalls.length, 4)
+})
+
+test('a previously-on root that turns into a non-root row is not healed', async () => {
+  const variants = [
+    { ...rootRow('old'), origin: 'subagent', parentId: 'parent' },
+    { ...rootRow('old'), origin: 'side', parentId: 'parent' },
+    { ...rootRow('old'), parentId: 'parent' },
+  ]
+  for (const row of variants) {
+    const h = createHarness({ initial: list(['old'], 'ready', { old: projectionOn }), refresh: refreshWithTeam })
+    h.store.set({ ids: ['old'], byId: { old: row }, phase: 'ready', projectionsBySession: {} })
+    await tick(); await tick()
+    assert.equal(h.refreshCalls.length, 0)
+  }
+})

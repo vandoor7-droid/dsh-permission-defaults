@@ -403,10 +403,35 @@ window.__ModuleLoader__.load({
           let followupRequested = false
           let followupUsed = false
           const pendingIds = new Set()
+          // Roots whose latest list-snapshot observation had enabled === true.
+          const observedOn = new Set()
+          // Roots already asked to reconcile during the current missing gap.
+          const healing = new Set()
 
-          const hasTeamProjection = (snapshot, id) => {
+          const isRootRow = (snapshot, id) => {
+            const row = snapshot?.byId?.[id]
+            if (row === null || typeof row !== 'object') return false
+            return row.origin !== 'subagent' && row.origin !== 'side' && row.parentId === undefined
+          }
+
+          const agentTeamOf = (snapshot, id) => {
             const values = snapshot?.projectionsBySession?.[id]?.values
-            return values !== null && typeof values === 'object' && values.agentTeam !== undefined
+            if (values === null || typeof values !== 'object') return undefined
+            return values.agentTeam
+          }
+
+          const hasTeamProjection = (snapshot, id) => agentTeamOf(snapshot, id) !== undefined
+
+          // Remember only what the Host's list snapshot explicitly states: on,
+          // or off. An explicit off clears the memory, so a deliberately
+          // disabled root is never treated as a regression.
+          const observeTeam = (snapshot, id) => {
+            const team = agentTeamOf(snapshot, id)
+            if (team === undefined) return false
+            healing.delete(id)
+            if (team !== null && typeof team === 'object' && team.enabled === true) observedOn.add(id)
+            else observedOn.delete(id)
+            return true
           }
 
           const runRefresh = () => {
@@ -435,6 +460,7 @@ window.__ModuleLoader__.load({
                   runRefresh()
                 } else {
                   followupUsed = false
+                  scan()
                 }
               })
           }
@@ -458,19 +484,35 @@ window.__ModuleLoader__.load({
             const ids = Array.isArray(snapshot.ids) ? snapshot.ids : []
             if (!primed) {
               known = new Set(ids)
+              for (const id of ids) if (isRootRow(snapshot, id)) observeTeam(snapshot, id)
               primed = true
               return
             }
-            const addedRoots = []
+            const present = new Set(ids)
+            for (const id of [...observedOn]) if (!present.has(id)) observedOn.delete(id)
+            for (const id of [...healing]) if (!present.has(id)) healing.delete(id)
+
+            const targets = []
             for (const id of ids) {
-              if (known.has(id)) continue
-              known.add(id)
-              const row = snapshot.byId?.[id]
-              if (row === null || typeof row !== 'object') continue
-              if (row.origin === 'subagent' || row.origin === 'side' || row.parentId !== undefined) continue
-              addedRoots.push(id)
+              const root = isRootRow(snapshot, id)
+              if (!known.has(id)) {
+                known.add(id)
+                if (!root) continue
+                observeTeam(snapshot, id)
+                targets.push(id)
+                continue
+              }
+              if (!root) continue
+              if (agentTeamOf(snapshot, id) !== undefined) {
+                observeTeam(snapshot, id)
+              } else if (observedOn.has(id) && !healing.has(id)) {
+                // The projection was present and on, then vanished without an
+                // explicit off. Ask the official service to pull the list once.
+                healing.add(id)
+                targets.push(id)
+              }
             }
-            if (addedRoots.length > 0) requestRefresh(addedRoots)
+            if (targets.length > 0) requestRefresh(targets)
           }
 
           const stop = sessions.list.subscribe(scan)
