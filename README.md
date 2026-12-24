@@ -76,7 +76,9 @@
 
 ## 兼容性
 
-- 设置页已在隔离无头 lab 实测 **DSH `0.2.2-rc.5`** 与 **DSH `0.3.0-rc.4`**（模型端点仅为本地 route-probe 假 key，virtual / 零真实额度消耗；证据 `.dsh/lab-evidence/v0.2.3/`，已忽略、不进包）。实测之外的版本未逐一验证。
+- 设置页已在隔离无头 lab 实测 **DSH `0.2.2-rc.5`**、**`0.3.0-rc.4`**、**`0.3.0-rc.5`** 与 **`0.4.0-alpha.1`**（模型端点仅为本地 route-probe 假 key，virtual / 零真实额度消耗；证据在 `.dsh/lab-evidence/` 下，已忽略、不进包）。完整矩阵与证据路径见 [`docs/dsh-compat.md`](docs/dsh-compat.md)。实测之外的版本未逐一验证。
+  - `0.3.0-rc.5` 相对 `rc.4` 在本插件依赖的 7 个接缝包上没有功能改动（唯一差异是设置页里硬编码的版本号字符串），运行实测同样全绿。
+  - `0.4.0-alpha.1` 仍声明并渲染两个设置槽位、官方权限行仍是 `id: permission` 且不设 priority，本插件无需改代码即可工作；该结论属前瞻，不承诺后续 alpha 版本。
   - `0.2.2-rc.5` 只渲染 `settings.general.item`：本插件向它注册两条同 id、`priority: -1` 的回退行，权限行按旧 SlotCore 的 priority/order 排序遮蔽官方 priority-0 权限行，团队行独立显示。
   - `0.3.0-rc.4` 同时声明分组槽位与旧槽位：现代 `settings.general.group.display.item` 为唯一可见来源；现代槽位生效时共享 `groupedSettings=true`，旧槽位包装返回 `null`，所以只出现一组两行。
   - 互斥由现代槽位注册生命周期驱动：声明时置 `true`，撤销/清理时先置 `false` 再注销现代两行，旧包装立即恢复渲染；热重载或再次声明后旧包装重新隐藏。这里只操作本插件注册的槽位和自有配置，不依赖也不写官方权限/团队字段。
