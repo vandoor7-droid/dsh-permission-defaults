@@ -73,18 +73,7 @@ export function apply(ctx, config) {
     }
   }
 
-  ctx.effect(() => ctx.on('agent/created', ({ agent, source }) => {
-    observeAnnouncement(agent, source)
-    let desired = ''
-    try {
-      desired = config.defaultPreset.get()
-    } catch {
-      // Never let a configuration read break session creation.
-      return
-    }
-    if (typeof desired !== 'string' || desired.trim() === '') return
-    desired = desired.trim()
-
+  const applyPreset = (agent, source, desired) => {
     const service = ctx.permissionPresets
     let names
     let current
@@ -102,7 +91,7 @@ export function apply(ctx, config) {
       warnOnce('unavailable:' + desired, 'permission-defaults: preset "' + desired + '" is not available; new sessions keep the configured official default')
       return
     }
-    if (decision.action !== 'set') return
+    if (decision.action !== 'set') return decision.reason
 
     try {
       // Public permission-domain write path: appends the preset identity and
@@ -112,7 +101,33 @@ export function apply(ctx, config) {
       const message = error instanceof Error ? error.message : String(error)
       warnOnce('set:' + desired, 'permission-defaults: could not apply preset "' + desired + '" (' + message + '); the new session keeps the official default')
     }
+  }
+
+  // Before DSH pins the initial preset, current() can merely reflect the
+  // shell/approval defaults. Keep the early write for read-only and Auto.
+  // Only an apparent match needs a second look after DSH's own initializer.
+  const verifyAfterPin = new WeakMap()
+  ctx.effect(() => ctx.on('agent/created', ({ agent, source }) => {
+    observeAnnouncement(agent, source)
+    verifyAfterPin.delete(agent)
+    if (!isEligibleNewRoot({ source, session: agent?.session })) return
+    let desired
+    try {
+      desired = config.defaultPreset.get()
+    } catch {
+      return
+    }
+    if (typeof desired !== 'string' || desired.trim() === '') return
+    desired = desired.trim()
+    if (applyPreset(agent, source, desired) === 'already-current') verifyAfterPin.set(agent, desired)
   }, { prepend: true }), 'permission-defaults: new-session default')
+
+  ctx.effect(() => ctx.on('agent/created', ({ agent, source }) => {
+    const desired = verifyAfterPin.get(agent)
+    if (desired === undefined) return
+    verifyAfterPin.delete(agent)
+    applyPreset(agent, source, desired)
+  }), 'permission-defaults: verify the pinned new-session default')
 
   // Agent Teams is an optional service so profiles without it keep the
   // permission feature. Waiting for it also registers this listener after the

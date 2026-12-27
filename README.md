@@ -76,6 +76,10 @@
 
 ## 兼容性
 
+- v0.2.4 修复宿主初始化前 `current()` 与实际 pin 预设不一致的竞争，保持早期写入并在必要时校验官方初始化后的真实值。默认值仅作用于明确非 seeded 的 `startup` / `clear` 新根会话，不覆盖任何具有来源或父会话标记的子会话及信息不完整的会话。
+- DSH `0.4.0-rc.1` 已进行独立真实宿主的权限、团队预设、设置持久化和新会话 RPC/事件验证。历史 `0.4.0-alpha.1` 当前重新解析的 Cordis alpha.4 依赖会造成官方 HMR `timer` 服务等待；历史 alpha.3 锁定环境与当前重新解析环境需分别验证。完整结果及失败记录见 [`docs/dsh-compat.md`](docs/dsh-compat.md)，复现见 [`tests/host/README.md`](tests/host/README.md)。
+
+
 - 设置页已在隔离无头 lab 实测 **DSH `0.2.2-rc.5`**、**`0.3.0-rc.4`**、**`0.3.0-rc.5`** 与 **`0.4.0-alpha.1`**（模型端点仅为本地 route-probe 假 key，virtual / 零真实额度消耗；证据在 `.dsh/lab-evidence/` 下，已忽略、不进包）。完整矩阵与证据路径见 [`docs/dsh-compat.md`](docs/dsh-compat.md)。实测之外的版本未逐一验证。
   - `0.3.0-rc.5` 相对 `rc.4` 在本插件依赖的 7 个接缝包上没有功能改动（唯一差异是设置页里硬编码的版本号字符串），运行实测同样全绿。
   - `0.4.0-alpha.1` 仍声明并渲染两个设置槽位、官方权限行仍是 `id: permission` 且不设 priority，本插件无需改代码即可工作；该结论属前瞻，不承诺后续 alpha 版本。

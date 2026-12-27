@@ -9,6 +9,7 @@ function harness(options = {}) {
     desired: 'auto-mode',
     names: ['workspace-write', 'auto-mode'],
     current: 'workspace-write',
+    nativePreset: null,
     setError: null,
     configError: null,
     teamDesired: '',
@@ -34,12 +35,14 @@ function harness(options = {}) {
     if (!teamStates.has(agent.session)) teamStates.set(agent.session, initialTeamState)
     return teamStates.get(agent.session)
   }
+  const pinned = new WeakMap()
   const permissionPresets = {
     names: opts.names,
-    current() { return opts.current },
-    set(_session, name) {
+    current(session) { return pinned.get(session) ?? opts.current },
+    set(session, name) {
       sets.push(name)
       if (opts.setError) throw opts.setError
+      pinned.set(session, name)
     },
   }
   const agentTeams = {
@@ -94,6 +97,11 @@ function harness(options = {}) {
     logger: { warn(message) { warnings.push(String(message)) } },
     permissionPresets,
   }
+  if (opts.nativePreset !== null) {
+    register('nativePermission', 'agent/created', ({ agent }) => {
+      if (!pinned.has(agent.session)) pinned.set(agent.session, opts.nativePreset)
+    }, { prepend: true })
+  }
   if (opts.nativeTeamDefault) {
     register('native', 'agent/created', async ({ agent, source, signal }) => {
       if (source !== 'startup' || agent.session.header.origin === 'subagent') return
@@ -130,6 +138,7 @@ function harness(options = {}) {
     get cleanup() { return cleanups[0] },
     get warnings() { return warnings },
     get sets() { return sets },
+    current(session) { return permissionPresets.current(session) },
     get teamSets() { return teamSets },
     get teamEnabled() { return lastTeamAgent === null ? initialTeamState : teamStateOf(lastTeamAgent) },
   }
@@ -179,6 +188,47 @@ test('same current preset is a no-op', async () => {
   assert.deepEqual(h.sets, [])
 })
 
+test('a matching unpinned sandbox cannot hide a different official startup default', async () => {
+  for (const source of ['startup', 'clear']) {
+    for (const nativePreset of ['read-only', 'danger-full-access']) {
+      const h = harness({ desired: 'workspace-write', nativePreset, withTeams: false })
+      const fresh = agent()
+      await h.fire({ agent: fresh, source })
+      assert.equal(h.current(fresh.session), 'workspace-write')
+      assert.deepEqual(h.sets, ['workspace-write'])
+      await h.fire({ agent: fresh, source })
+      assert.deepEqual(h.sets, ['workspace-write'], 'a matching pinned preset must not be rewritten')
+    }
+  }
+})
+
+test('the initial override remains early, and a failed write is never retried by the verification', async () => {
+  for (const desired of ['read-only', 'auto']) {
+    const h = harness({ desired, names: [desired, 'workspace-write'], nativePreset: 'danger-full-access' })
+    const fresh = agent()
+    await h.fire({ agent: fresh, source: 'startup' })
+    assert.equal(h.current(fresh.session), desired)
+    assert.deepEqual(h.sets, [desired])
+  }
+  const h = harness({ setError: new Error('rejected'), nativePreset: 'read-only' })
+  await h.fire({ agent: agent(), source: 'startup' })
+  assert.deepEqual(h.sets, ['auto-mode'])
+  assert.equal(h.warnings.length, 1)
+})
+
+test('permission and team defaults require an unambiguous unseeded root header', async () => {
+  for (const header of [
+    {}, { isSeeded: null }, { isSeeded: 'false' }, { isSeeded: false, origin: 'side' },
+    { isSeeded: false, origin: 'rewind' }, { isSeeded: false, parentSession: 'root' },
+    { isSeeded: false, delegationDepth: -1 }, { isSeeded: false, delegationDepth: '1' },
+  ]) {
+    const h = harness({ teamDesired: 'on' })
+    await h.fire({ source: 'startup', agent: { session: { header } } })
+    assert.deepEqual(h.sets, [])
+    assert.deepEqual(h.teamSets, [])
+  }
+})
+
 test('set failures are caught and warned once', async () => {
   const h = harness({ setError: new Error('rejected') })
   await h.fire({ agent: agent(), source: 'startup' })
@@ -196,7 +246,9 @@ test('config read failures never break creation', async () => {
 
 test('team default listener is optional and registered after native initialization', () => {
   const h = teamHarness({ nativeTeamDefault: true })
-  assert.deepEqual(h.hookOwners, ['permission', 'native', 'team'])
+  assert.deepEqual(h.hookOwners, ['permission', 'native', 'permission', 'team'])
+  assert.deepEqual(harness({ nativePreset: 'read-only', nativeTeamDefault: true }).hookOwners,
+    ['permission', 'nativePermission', 'native', 'permission', 'team'])
   assert.deepEqual(h.permissionOptions, { prepend: true })
   assert.equal(h.teamOptions.prepend, undefined)
   assert.equal(h.teamOptions.global, undefined)
@@ -325,7 +377,7 @@ test('plugin metadata, bundle patch, client and locales are aligned', () => {
   const root = new URL('..', import.meta.url)
   const pkg = JSON.parse(fs.readFileSync(new URL('package.json', root), 'utf8'))
   assert.equal(pkg.name, 'dsh-permission-defaults')
-  assert.equal(pkg.version, '0.2.3')
+  assert.equal(pkg.version, '0.2.4')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)

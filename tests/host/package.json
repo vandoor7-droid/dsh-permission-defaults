@@ -1,0 +1,10 @@
+{
+  "name": "permission-defaults-host-tests",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fzstd": "0.1.1",
+    "js-yaml": "4.3.2",
+    "playwright-core": "1.66.1"
+  }
+}
