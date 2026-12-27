@@ -155,7 +155,7 @@ export async function baseline(lab, options) {
   assert.ok(!catalog.defaultOptions.some(option => option.value === 'auto'))
   await openSettings(lab)
   if (options.control) {
-    await waitSettings(lab, async () => await settings(page).getByText('权限', { exact: true }).isVisible(), 'official permissions row')
+    await waitSettings(lab, async () => await settings(page).getByText('\u4f1a\u8bdd\u9ed8\u8ba4\u6743\u9650', { exact: true }).isVisible(), 'official permissions row')
     assert.equal(await page.locator('.dsh-pd-row').count(), 0)
     assert.equal(await page.locator('[data-slot-error]').count(), 0)
   } else {
