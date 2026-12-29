@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { startLab } from './lab.mjs'
 import * as scenarios from './scenarios.mjs'
 
-const versions = ['0.2.2-rc.5','0.3.0-rc.4','0.3.0-rc.5','0.4.0-alpha.1','0.4.0-rc.1']
+const versions = ['0.2.2-rc.5','0.3.0-rc.4','0.3.0-rc.5','0.4.0-alpha.1','0.4.0-rc.1','0.4.0-rc.2','0.4.0-alpha.3','0.4.1-alpha.1']
 const { values: args } = parseArgs({ options: {
   root: { type: 'string' }, hosts: { type: 'string' }, store: { type: 'string' },
   tarball: { type: 'string' }, browser: { type: 'string' }, 'plugin-version': { type: 'string' },
@@ -15,15 +15,15 @@ const { values: args } = parseArgs({ options: {
 } })
 for (const field of ['root','hosts','store','tarball','browser','plugin-version','version']) assert.ok(args[field], '--' + field + ' required')
 assert.ok(versions.includes(args.version), 'known host version required')
-assert.ok(['baseline','configure'].includes(args.scenario), 'unknown scenario')
-assert.ok(['plugin','panel','control','nativeOn','conflict','noauto'].includes(args.kind), 'unknown kind')
+assert.ok(['baseline','configure','configureAuto','nativeAutoSettings','hotAuto'].includes(args.scenario), 'unknown scenario')
+assert.ok(['plugin','panel','control','nativeOn','conflict','noauto','nativeAutoControl','nativeAutoFollow','nativeAutoOverride','nativeAutoAbsent'].includes(args.kind), 'unknown kind')
 assert.ok(Number.isInteger(Number(args.repeats)) && Number(args.repeats) > 0, 'positive repeats required')
 const root = resolve(args.root)
 mkdirSync(root, { recursive: true })
 const opts = { root, hosts: resolve(args.hosts), store: resolve(args.store), tarball: resolve(args.tarball),
   browser: resolve(args.browser), pluginVersion: args['plugin-version'], version: args.version,
-  preset: args.preset, team: args.team, auto: args.kind !== 'noauto', control: args.kind === 'control',
-  panel: args.kind === 'panel', nativeOn: args.kind === 'nativeOn', official: args.kind === 'conflict' ? 'read-only' : undefined }
+  preset: args.preset, team: args.team, auto: args.kind !== 'noauto' && args.kind !== 'nativeAutoAbsent', control: args.kind === 'control' || args.kind === 'nativeAutoControl',
+  panel: args.kind === 'panel', nativeOn: args.kind === 'nativeOn' || args.kind === 'nativeAutoOverride' || args.kind === 'nativeAutoControl', official: args.kind === 'conflict' ? 'read-only' : args.kind.startsWith('nativeAuto') ? 'auto' : undefined }
 for(let i = 0; i < Number(args.repeats); i++) {
   const record = { version: args.version, scenario: args.scenario, kind: args.kind, i }
   try {

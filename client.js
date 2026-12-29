@@ -49,6 +49,7 @@ window.__ModuleLoader__.load({
       'preset.workspaceWrite': 'Workspace Write',
       'preset.fullAccess': 'Full access',
       'preset.auto': 'Auto review',
+      'preset.confirmationUnavailable': 'This mode requires a risk confirmation that this settings row cannot display.',
       'auto.badge': 'EXP',
       'confirm.title': 'Enable Full access?',
       'confirm.description': 'Full access lets new sessions reduce confirmation steps and perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust subsequent tasks.',
@@ -56,7 +57,7 @@ window.__ModuleLoader__.load({
       'confirm.cancel': 'Cancel',
       'confirm.enable': 'Enable Full access',
       'auto.confirm.title': 'Enable Auto review (experimental)?',
-      'auto.confirm.description': 'Auto review runs without a sandbox. Before every native tool call and PTC inner call, the same model as the current agent reviews whether to allow it; you approve or reject each call it denies. This feature is experimental: it can allow unsafe actions, deny useful work, and spend additional tokens.',
+      'auto.confirm.description': 'Auto review runs without a sandbox. DSH uses the configured review model to assess operations before execution; depending on the host version and settings, some safe operations may run without review, operations may be reviewed together, and denial handling may differ. This experimental feature may miss unsafe actions, deny useful work, or fail to complete a review, and may spend additional tokens.',
       'auto.confirm.acknowledge': 'I understand these risks and want to continue',
       'auto.confirm.enable': 'Enable Auto review',
       'close': 'Close',
@@ -79,6 +80,7 @@ window.__ModuleLoader__.load({
       'preset.workspaceWrite': '工作区内修改',
       'preset.fullAccess': '完全权限',
       'preset.auto': '自动审查',
+      'preset.confirmationUnavailable': '此模式需要本设置项无法展示的风险确认。',
       'auto.badge': 'EXP',
       'confirm.title': '确认启用完全权限？',
       'confirm.description': '启用完全权限后，新会话将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任后续任务时使用。',
@@ -86,7 +88,7 @@ window.__ModuleLoader__.load({
       'confirm.cancel': '取消',
       'confirm.enable': '启用完全权限',
       'auto.confirm.title': '确认启用自动审查（实验）？',
-      'auto.confirm.description': '自动审查不使用沙箱。每次原生工具调用和 PTC 内层调用前，都会由与当前 agent 相同的模型进行审查；审查拒绝的调用由你批准或拒绝。此功能仍属实验性，可能误放行或误拒绝，并会消耗额外 token。',
+      'auto.confirm.description': '自动审查不使用沙箱。DSH 会使用配置的审查模型在执行前评估操作；依宿主版本和设置，部分被认定为安全的操作可能跳过审查，多项操作可能合并审查，拒绝后的处理方式也可能不同。此功能仍属实验性，可能漏掉危险操作、误拒绝有用操作或审查失败，也可能消耗额外 token。',
       'auto.confirm.acknowledge': '我已了解这些风险，并愿意继续',
       'auto.confirm.enable': '启用自动审查',
       'close': '关闭',
@@ -118,6 +120,19 @@ window.__ModuleLoader__.load({
       const key = BUILTIN_LABELS[option.value]
       if (key !== undefined) return t(key)
       return displayPresetName(option.name !== undefined ? option.name : option.value)
+    }
+
+    // Newer hosts can mark a catalog option as requiring a risk dialog.
+    // This row has explicit, localized confirmation copy only for built-in
+    // Full access and Auto. Never offer an unknown required-confirmation mode
+    // as an unconfirmed direct write. Older catalogs without this marker and
+    // ordinary third-party modes keep their existing selection behavior.
+    function hasKnownConfirmation(value) {
+      return value === FULL_ACCESS_PRESET || value === AUTO_PRESET
+    }
+
+    function canChoosePreset(option) {
+      return option !== undefined && (option.requiresConfirmation !== true || hasKnownConfirmation(option.value))
     }
 
     function createStore(initial) {
@@ -228,7 +243,7 @@ window.__ModuleLoader__.load({
         : '')
 
       const writable = ownState.writable === true
-      const busy = saving || ownState.status === 'loading' || !writable || catalog === null
+      const busy = saving || ownState.status === 'loading' || !writable || catalogState.status !== 'ready' || catalog === null
 
       const applyPreset = async (value) => {
         setSaving(true)
@@ -248,13 +263,26 @@ window.__ModuleLoader__.load({
         const labelText = option.value === AUTO_PRESET
           ? presetLabel(option, t) + ' ' + t('auto.badge')
           : presetLabel(option, t)
-        items.push({ id: option.value, label: labelText })
+        items.push({ id: option.value, label: labelText,
+          ...canChoosePreset(option) ? {} : { disabled: true, disabledReason: t('preset.confirmationUnavailable') },
+        })
+      }
+
+      // Menu and dialog callbacks may still hold an earlier React render.
+      // Recheck the current catalog store before accepting a selection; a
+      // refresh keeps its old value while loading, which is not authorization.
+      const liveSelectableOption = (id) => {
+        const latest = catalogStore.getSnapshot()
+        if (latest.status !== 'ready' || !Array.isArray(latest.value?.options)) return undefined
+        return latest.value.options.find(option => option !== null && typeof option === 'object' && option.value === id)
       }
 
       const onSelect = (id) => {
         setOpen(false)
         if (id === selectedId && !missing) return
-        if (id === FULL_ACCESS_PRESET || id === AUTO_PRESET) {
+        const option = liveSelectableOption(id)
+        if (id !== FOLLOW_VALUE && !canChoosePreset(option)) return
+        if (hasKnownConfirmation(id)) {
           setAcknowledged(false)
           setConfirming(id)
           return
@@ -308,7 +336,9 @@ window.__ModuleLoader__.load({
           const preset = confirming
           setAcknowledged(false)
           setConfirming(null)
-          if (preset !== null) void applyPreset(preset)
+          // A catalog may change while the dialog is open (bundle reload).
+          // Do not save a choice that the current catalog no longer offers.
+          if (preset !== null && canChoosePreset(liveSelectableOption(preset))) void applyPreset(preset)
         },
       })
 

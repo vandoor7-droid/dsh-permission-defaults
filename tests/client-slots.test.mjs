@@ -8,7 +8,7 @@ const MODERN = 'settings.general.group.display.item'
 const LEGACY = 'settings.general.item'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
-function loadClient() {
+function loadClient({ confirmingOverride = null } = {}) {
   let definition
   const window = { __ModuleLoader__: { load(value) { definition = value } } }
   vm.runInNewContext(source, { window }, { filename: 'client.js' })
@@ -16,7 +16,7 @@ function loadClient() {
   const React = {
     createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
     useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
-    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useState(initial) { return [initial === null ? confirmingOverride : typeof initial === 'function' ? initial() : initial, () => {}] },
     useEffect() {},
     Fragment: 'Fragment',
   }
@@ -50,7 +50,7 @@ function createStore(initial) {
 }
 
 /** Minimal slot ledger: declarations appear and disappear on demand. */
-function createHarness({ declaredAtMount = [] } = {}) {
+function createHarness({ declaredAtMount = [], catalogOptions = [], confirmingOverride = null } = {}) {
   const declared = new Set(declaredAtMount)
   const injections = []
   const registrations = []
@@ -105,15 +105,15 @@ function createHarness({ declaredAtMount = [] } = {}) {
       return { dispose() {} }
     },
     configForms: { get(name) { calls.push({ configForm: name }); return form } },
-    locale: { register() { return () => {} } },
+    locale: { register(_ns, dictionaries) { calls.push({ dictionaries }); return () => {} } },
     remote: {
-      permissionPresets: { async catalog() { return { ok: true, value: { options: [], defaultPreset: '' } } } },
+      permissionPresets: { async catalog() { return { ok: true, value: { options: catalogOptions, defaultPreset: '' } } } },
       $on() { return () => {} },
     },
     slots,
     logger: { warn() {} },
   }
-  loadClient().apply(ctx)
+  loadClient({ confirmingOverride }).apply(ctx)
   return {
     calls,
     form,
@@ -331,4 +331,131 @@ test('plugin dispose retires both slot registrations and pending waits', async (
   assert.equal(h.active().length, 4)
   await h.dispose()
   assert.equal(h.active().length, 0)
+})
+
+function componentProps(registration, componentName) {
+  const tree = registration.component({ ...registration.options.inject(), t: key => key })
+  const visit = node => {
+    if (node === null || typeof node !== 'object') return undefined
+    if (node.type?.name === componentName) return node.props
+    for (const child of node.children ?? []) {
+      const found = visit(child)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  const props = visit(tree)
+  assert.ok(props, `${componentName} exists in PermissionRow`)
+  return props
+}
+
+test('a required-confirmation unknown mode is disabled and guarded against direct selection; normal plugin modes stay selectable', async () => {
+  const h = createHarness({ declaredAtMount: [MODERN], catalogOptions: [
+    { value: 'auto', name: 'Auto', requiresConfirmation: true },
+    { value: 'danger-full-access', name: 'Full access', requiresConfirmation: true },
+    { value: 'third-party', name: 'Third-party preset' },
+    { value: 'future-risk', name: 'Potential future mode', requiresConfirmation: true },
+  ] })
+  await h.flush()
+  const row = h.active(MODERN).find(r => r.options.id === 'permission')
+  const menu = componentProps(row, 'Menu')
+  const offered = id => menu.items.find(item => item.id === id)
+  assert.equal(offered('future-risk').disabled, true)
+  assert.equal(offered('future-risk').disabledReason, 'preset.confirmationUnavailable')
+  assert.notEqual(offered('third-party').disabled, true)
+  assert.notEqual(offered('auto').disabled, true)
+  assert.notEqual(offered('danger-full-access').disabled, true)
+  menu.onSelect('future-risk')
+  menu.onSelect('stale-missing')
+  menu.onSelect('auto')
+  menu.onSelect('danger-full-access')
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [])
+  menu.onSelect('third-party')
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [{ field: 'defaultPreset', value: 'third-party' }])
+  await h.dispose()
+})
+
+test('confirmation does not save Auto when live catalog withdraws it', async () => {
+  const h = createHarness({ declaredAtMount: [MODERN], catalogOptions: [
+    { value: 'workspace-write', name: 'Workspace write' },
+  ], confirmingOverride: 'auto' })
+  await h.flush()
+  const row = h.active(MODERN).find(r => r.options.id === 'permission')
+  const confirmation = componentProps(row, 'RiskConfirmation')
+  assert.equal(confirmation.open, true)
+  confirmation.onConfirm()
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [])
+  await h.dispose()
+})
+
+test('localized Auto risk text does not claim each call uses the conversation model or that denials are manually approved', async () => {
+  const h = createHarness()
+  const { en, zh } = h.calls.find(c => c.dictionaries).dictionaries
+  assert.match(en['auto.confirm.description'], /configured review model/)
+  assert.match(en['auto.confirm.description'], /host version and settings/)
+  assert.match(en['auto.confirm.description'], /safe operations may run without review/)
+  assert.doesNotMatch(en['auto.confirm.description'], /same model as the current agent|Before every native tool call|approve or reject each call/)
+  assert.match(zh['auto.confirm.description'], /配置的审查模型/)
+  assert.match(zh['auto.confirm.description'], /宿主版本和设置/)
+  assert.match(zh['auto.confirm.description'], /安全的操作可能跳过审查/)
+  assert.doesNotMatch(zh['auto.confirm.description'], /每次原生工具调用|与当前 agent 相同|由你批准或拒绝/)
+  await h.dispose()
+})
+
+
+test('stale menu callback cannot write an option whose current catalog is refreshing or newly requires unsupported confirmation', async () => {
+  const ordinary = { value: 'third-party', name: 'Third-party preset' }
+  const h = createHarness({ declaredAtMount: [MODERN], catalogOptions: [ordinary] })
+  await h.flush()
+  const row = h.active(MODERN).find(r => r.options.id === 'permission')
+  const before = componentProps(row, 'Menu')
+  const store = row.options.inject().catalog
+  store.set({ status: 'loading', value: { options: [ordinary], defaultPreset: '' } })
+  before.onSelect(ordinary.value)
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [])
+  store.set({ status: 'ready', value: { options: [{ ...ordinary, requiresConfirmation: true }], defaultPreset: '' } })
+  before.onSelect(ordinary.value)
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [])
+  await h.dispose()
+})
+
+test('stale open confirmation is declined while the catalog refreshes or after the mode is withdrawn', async () => {
+  const auto = { value: 'auto', name: 'Auto', requiresConfirmation: true }
+  const h = createHarness({ declaredAtMount: [MODERN], catalogOptions: [auto], confirmingOverride: 'auto' })
+  await h.flush()
+  const row = h.active(MODERN).find(r => r.options.id === 'permission')
+  const before = componentProps(row, 'RiskConfirmation')
+  const store = row.options.inject().catalog
+  store.set({ status: 'loading', value: { options: [auto], defaultPreset: '' } })
+  before.onConfirm()
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [])
+  store.set({ status: 'ready', value: { options: [], defaultPreset: '' } })
+  before.onConfirm()
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [])
+  await h.dispose()
+})
+
+test('Follow official clears a saved plugin preference without authorizing any gated catalog option', async () => {
+  const h = createHarness({ declaredAtMount: [MODERN], catalogOptions: [
+    { value: 'third-party', name: 'Third-party' },
+    { value: 'future-risk', name: 'Future risk', requiresConfirmation: true },
+  ] })
+  await h.flush()
+  await h.form.set('defaultPreset','third-party')
+  const row = h.active(MODERN).find(r => r.options.id === 'permission')
+  const menu = componentProps(row, 'Menu')
+  menu.onSelect('__follow_official_default__')
+  await h.flush()
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [
+    { field:'defaultPreset', value:'third-party' },
+    { field:'defaultPreset', value:'' },
+  ])
+  await h.dispose()
 })

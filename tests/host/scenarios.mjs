@@ -130,7 +130,9 @@ async function createInPanel(lab, expected, enabled) {
   await sessionFacts(lab, id, expected, enabled)
   const permission = page.getByRole('button', { name: /访问模式，当前/ })
   await permission.waitFor()
-  assert.ok((await permission.getAttribute('aria-label')).includes(labels[expected]))
+  const composerLabel = expected === 'auto' && record.version === '0.4.1-alpha.1' ? '自动' : labels[expected]
+  const ariaLabel=await permission.getAttribute('aria-label')
+  assert.ok(expected === 'auto' && record.version === '0.4.1-alpha.1' ? ariaLabel.endsWith(composerLabel) : ariaLabel.includes(composerLabel))
   const model = page.locator('[data-slot="conversation.input.model"] button').first()
   await model.click()
   const summary = page.locator('[data-model-menu-pane="agent-team"]')
@@ -142,17 +144,21 @@ async function createInPanel(lab, expected, enabled) {
   assert.equal(await toggle.getAttribute('aria-checked'), String(enabled))
   await page.screenshot({ path: join(home, 'team.png') })
   await page.keyboard.press('Escape')
-  record.panel = { preset: expected, enabled }
+  record.panel = { preset: expected, enabled }; record.panelSessionId = id
 }
 
 export async function baseline(lab, options) {
   const { rpc, page, home, record } = lab
   const catalog = await rpc('permissionPresets/catalog')
-  assert.equal(catalog.defaultPreset, options.official ?? 'workspace-write')
+  const nativeAuto = options.version === '0.4.1-alpha.1'
+  const expectedDefault = options.official === 'auto' && !options.auto ? 'workspace-write' : options.official ?? 'workspace-write'
+  assert.equal(catalog.defaultPreset, expectedDefault)
+  record.catalog = { defaultPreset: catalog.defaultPreset, defaultOptions: catalog.defaultOptions.map(x=>x.value), autoRequiresConfirmation: catalog.options.find(x=>x.value==='auto')?.requiresConfirmation ?? false }
   record.options = catalog.options.map(option => option.value)
   assert.ok(record.options.includes('read-only'))
   assert.equal(record.options.includes('auto'), options.auto !== false)
-  assert.ok(!catalog.defaultOptions.some(option => option.value === 'auto'))
+  assert.equal(catalog.defaultOptions.some(option => option.value === 'auto'), nativeAuto && options.auto !== false)
+  assert.equal(Boolean(catalog.options.find(option=>option.value==='auto')?.requiresConfirmation), nativeAuto && options.auto !== false)
   await openSettings(lab)
   if (options.control) {
     await waitSettings(lab, async () => await settings(page).getByText('\u4f1a\u8bdd\u9ed8\u8ba4\u6743\u9650', { exact: true }).isVisible(), 'official permissions row')
@@ -160,6 +166,8 @@ export async function baseline(lab, options) {
     assert.equal(await page.locator('[data-slot-error]').count(), 0)
   } else {
     record.initial = await rows(lab, options.version)
+    if (nativeAuto && options.official === 'auto' && options.auto && !options.preset) assert.ok(record.initial[0].includes(labels.auto) && record.initial[0].includes(labels['']))
+    if (nativeAuto && !options.auto && options.preset === 'auto') assert.ok(record.initial[0].includes('不可用'))
   }
   await page.screenshot({ path: join(home, 'settings.png') })
   await closeSettings(page)
@@ -203,4 +211,100 @@ export async function configure(lab, options) {
   await sessionFacts(lab, second, 'workspace-write', false)
   await sessionFacts(lab, first, 'read-only', true)
   record.configured = true
+}
+
+// Exact published plugin, disposable profile: choose actual Auto experimental
+// preset UI and read back its persisted Auto + Teams default before session.
+export async function configureAuto(lab, options) {
+  const { home, page, rpc, profile, record } = lab
+  const before = configAt(profile).filter(row => row.id !== 'permission-defaults')
+  await openSettings(lab)
+  await rows(lab, options.version)
+  await selectors(page).nth(0).click()
+  await page.getByRole('menuitem', { name: /^自动审查/ }).first().click()
+  const confirm = page.getByRole('button', { name: '启用自动审查', exact: true })
+  await confirm.waitFor()
+  assert.equal(await confirm.isEnabled(), false)
+  record.riskDialogText = (await confirm.locator('xpath=ancestor::*[@role="dialog"][1]').innerText()).slice(0,1200)
+  if (options.pluginVersion === '0.2.5') {
+    assert.match(record.riskDialogText,/配置的审查模型/)
+    assert.match(record.riskDialogText,/安全的操作可能跳过审查/)
+    assert.match(record.riskDialogText,/宿主版本和设置/)
+    assert.doesNotMatch(record.riskDialogText,/每次原生工具调用|与当前 agent 相同|由你批准或拒绝/)
+    record.versionNeutralRiskWarning=true
+  }
+  await page.screenshot({path:join(home,'auto-risk-dialog.png')})
+  await page.getByRole('checkbox', {name: '我已了解这些风险，并愿意继续'}).check()
+  await confirm.click()
+  await until(() => pluginConfig(profile).defaultPreset === 'auto', 'persisted Auto preset')
+  await delay(1200)
+  if (!(await settings(page).isVisible())) await openSettings(lab)
+  await until(async () => await selectors(page).nth(0).isVisible() && (await selectors(page).nth(0).innerText()).includes(labels.auto), 'Auto selector')
+  await choose(lab, 1, 'on', 'defaultTeamMode')
+  assert.deepEqual(configAt(profile).filter(row => row.id !== 'permission-defaults'), before, 'only plugin preferences may change')
+  await page.screenshot({ path: join(home, 'auto-team-configured.png') })
+  await closeSettings(page)
+  const first = (await rpc('session/create', { request: {} })).sessionId
+  await sessionFacts(lab, first, 'auto', true)
+  await createInPanel(lab, 'auto', true)
+  const panelID = record.panelSessionId
+  assert.ok(panelID)
+  await page.reload({waitUntil: 'domcontentloaded'})
+  await account(page).waitFor({timeout: 45000})
+  await sessionFacts(lab, first, 'auto', true)
+  await sessionFacts(lab, panelID, 'auto', true)
+  await openSettings(lab)
+  const still = await rows(lab, options.version)
+  assert.ok(still[0].includes(labels.auto) && still[1].includes(labels.on))
+  await choose(lab, 1, 'off', 'defaultTeamMode')
+  assert.deepEqual(configAt(profile).filter(row => row.id !== 'permission-defaults'), before, 'only plugin preferences may change')
+  await closeSettings(page)
+  const second = (await rpc('session/create', { request: {} })).sessionId
+  await sessionFacts(lab, second, 'auto', false)
+  await sessionFacts(lab, first, 'auto', true)
+  await sessionFacts(lab, panelID, 'auto', true)
+  record.configured = true
+  record.autoAndTeamReload = true
+}
+
+// Actual Alpha.1 official settings UI, no downloaded third-party plugin.
+export async function nativeAutoSettings(lab, options) {
+  const { home, page, rpc, profile, record } = lab
+  const catalog=await rpc('permissionPresets/catalog'); assert.equal(catalog.defaultPreset,'workspace-write'); assert.ok(catalog.defaultOptions.some(x=>x.value==='auto'&&x.requiresConfirmation===true))
+  record.catalogBefore={defaultPreset:catalog.defaultPreset, defaultOptions:catalog.defaultOptions.map(x=>({value:x.value,requiresConfirmation:x.requiresConfirmation??false}))};
+  await openSettings(lab); await waitSettings(lab, async()=>settings(page).getByText('会话默认权限',{exact:true}).isVisible(),'official native default row')
+  const row=settings(page).getByText('会话默认权限',{exact:true}).locator('xpath=../..');await row.locator('button[aria-haspopup=menu]').click();
+  const auto=page.getByRole('menuitem',{name:/自动/}).first(); await auto.waitFor(); assert.equal(await auto.isEnabled(),true); await auto.click();
+  const confirm=page.getByRole('button',{name:'启用自动模式',exact:true}); await confirm.waitFor();assert.equal(await confirm.isEnabled(),false);
+  record.nativeRiskDialogText=(await confirm.locator('xpath=ancestor::*[@role="dialog"][1]').innerText()).slice(0,1800);
+  await page.screenshot({path:join(home,'official-auto-risk-dialog.png')});
+  await page.getByRole('checkbox',{name:'我已了解这些风险，并愿意继续'}).check();await confirm.click();
+  await until(()=>configAt(profile).find(x=>x.id==='permission')?.config?.defaultPreset==='auto','saved official Auto');
+  if (!(await settings(page).isVisible()))await openSettings(lab); await closeSettings(page);
+  const after=await rpc('permissionPresets/catalog');assert.equal(after.defaultPreset,'auto');
+  const id=(await rpc('session/create',{request:{}})).sessionId;await sessionFacts(lab,id,'auto',false);
+  assert.equal(configAt(profile).find(x=>x.id==='permission-defaults'),undefined); record.nativeSettingsPass=true;
+}
+
+// Real plugin-manager live bundle disable/enable in a disposable profile.
+// Absence must not widen new-session permissions; saved Auto can recover.
+export async function hotAuto(lab, options) {
+  const {page,rpc,profile,home,record}=lab, name='@deepseek-ai/dsh-experimental-auto-review'
+  const savedAuto = ()=>options.control ? configAt(profile).find(x=>x.id==='permission')?.config?.defaultPreset : pluginConfig(profile).defaultPreset
+  assert.equal(savedAuto(),'auto')
+  if(!options.control)assert.deepEqual(pluginConfig(profile),{defaultPreset:'auto',defaultTeamMode:'on'})
+  const before=await rpc('permissionPresets/catalog');assert.ok(before.options.some(x=>x.value==='auto'&&x.requiresConfirmation));
+  const first=(await rpc('session/create',{request:{}})).sessionId;await sessionFacts(lab,first,'auto',true)
+  const disable=await rpc('pluginManager/setBundleEnabled',{name,enabled:false});record.disabledBundle={status:disable.status,application:disable.application};
+  const absent=await until(async()=>{try{const c=await rpc('permissionPresets/catalog');return !c.options.some(x=>x.value==='auto')&&c}catch{return false}},'Auto catalog goes away after live disable',45000)
+  assert.equal(absent.defaultPreset,'workspace-write'); assert.equal(savedAuto(),'auto');
+  await openSettings(lab);if(!options.control){const unavailable=await rows(lab,options.version);assert.ok(unavailable[0].includes('不可用'))}else{await waitSettings(lab,async()=>settings(page).getByText('会话默认权限',{exact:true}).isVisible(),'official default row while absent')}await page.screenshot({path:join(home,'auto-unavailable.png')});await closeSettings(page)
+  const second=(await rpc('session/create',{request:{}})).sessionId;await sessionFacts(lab,second,'workspace-write',true)
+  const firstWhileAbsent=await rpc('session/projections',{request:{sessionId:first}});record.firstWhileAutoAbsent={preset:firstWhileAbsent.values.permissions.currentValue,team:firstWhileAbsent.values.agentTeam.enabled}
+  // Do not execute a real model call or bypass a host guard on the existing Auto session.
+  const enable=await rpc('pluginManager/setBundleEnabled',{name,enabled:true});record.enabledBundle={status:enable.status,application:enable.application}
+  await until(async()=>{try{return (await rpc('permissionPresets/catalog')).options.some(x=>x.value==='auto'&&x.requiresConfirmation)}catch{return false}},'Auto catalog returns on live enable',45000)
+  assert.equal(savedAuto(),'auto');await openSettings(lab);if(!options.control){const restored=await rows(lab,options.version);assert.ok(restored[0].includes(labels.auto) && !restored[0].includes('不可用'))}else{await waitSettings(lab,async()=>settings(page).getByText('会话默认权限',{exact:true}).isVisible(),'official restored row')}await closeSettings(page)
+  const third=(await rpc('session/create',{request:{}})).sessionId;await sessionFacts(lab,third,'auto',true);assert.equal(record.firstWhileAutoAbsent.preset,'workspace-write');await sessionFacts(lab,first,'workspace-write',true);await sessionFacts(lab,second,'workspace-write',true)
+  record.hotAutoPassed=true
 }
