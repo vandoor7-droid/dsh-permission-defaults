@@ -226,7 +226,7 @@ export async function configureAuto(lab, options) {
   await confirm.waitFor()
   assert.equal(await confirm.isEnabled(), false)
   record.riskDialogText = (await confirm.locator('xpath=ancestor::*[@role="dialog"][1]').innerText()).slice(0,1200)
-  if (options.pluginVersion === '0.2.5') {
+  if (['0.2.5', '0.2.6'].includes(options.pluginVersion)) {
     assert.match(record.riskDialogText,/配置的审查模型/)
     assert.match(record.riskDialogText,/安全的操作可能跳过审查/)
     assert.match(record.riskDialogText,/宿主版本和设置/)

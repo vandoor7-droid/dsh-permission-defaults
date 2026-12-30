@@ -586,17 +586,23 @@ window.__ModuleLoader__.load({
 
         const catalogStore = createStore({ status: 'idle', value: null })
         let disposed = false
+        let catalogGeneration = 0
         const refreshCatalog = async () => {
+          if (disposed) return
+          // Mount retries and catalog events may overlap. Only the latest
+          // request may publish a result (including errors) to the store.
+          const generation = ++catalogGeneration
+          const isCurrent = () => !disposed && generation === catalogGeneration
           const held = catalogStore.getSnapshot()
           catalogStore.set({ status: 'loading', value: held.value })
           try {
             const response = await ctx.remote.permissionPresets.catalog()
-            if (disposed) return
+            if (!isCurrent()) return
             catalogStore.set(response.ok
               ? { status: 'ready', value: response.value }
               : { status: 'error', value: null })
           } catch (_error) {
-            if (!disposed) catalogStore.set({ status: 'error', value: null })
+            if (isCurrent()) catalogStore.set({ status: 'error', value: null })
           }
         }
 

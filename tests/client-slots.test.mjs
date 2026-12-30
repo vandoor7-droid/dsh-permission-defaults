@@ -50,12 +50,13 @@ function createStore(initial) {
 }
 
 /** Minimal slot ledger: declarations appear and disappear on demand. */
-function createHarness({ declaredAtMount = [], catalogOptions = [], confirmingOverride = null } = {}) {
+function createHarness({ declaredAtMount = [], catalogOptions = [], confirmingOverride = null, catalogRequest = null } = {}) {
   const declared = new Set(declaredAtMount)
   const injections = []
   const registrations = []
   const cleanups = []
   const calls = []
+  const remoteEvents = new Map()
   const backing = createStore({ status: 'ready', value: { defaultPreset: '', defaultTeamMode: '' }, writable: true })
   const form = {
     getSnapshot: () => backing.getSnapshot(),
@@ -107,8 +108,19 @@ function createHarness({ declaredAtMount = [], catalogOptions = [], confirmingOv
     configForms: { get(name) { calls.push({ configForm: name }); return form } },
     locale: { register(_ns, dictionaries) { calls.push({ dictionaries }); return () => {} } },
     remote: {
-      permissionPresets: { async catalog() { return { ok: true, value: { options: catalogOptions, defaultPreset: '' } } } },
-      $on() { return () => {} },
+      permissionPresets: {
+        async catalog() {
+          return catalogRequest !== null
+            ? catalogRequest()
+            : { ok: true, value: { options: catalogOptions, defaultPreset: '' } }
+        },
+      },
+      $on(event, listener) {
+        let listeners = remoteEvents.get(event)
+        if (listeners === undefined) remoteEvents.set(event, listeners = new Set())
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
     },
     slots,
     logger: { warn() {} },
@@ -117,6 +129,9 @@ function createHarness({ declaredAtMount = [], catalogOptions = [], confirmingOv
   return {
     calls,
     form,
+    emitCatalogChanged() {
+      for (const listener of remoteEvents.get('permission-presets/catalog-changed') ?? []) listener()
+    },
     async flush() { await tick(); await tick() },
     declare(name) {
       if (declared.has(name)) return
@@ -457,5 +472,112 @@ test('Follow official clears a saved plugin preference without authorizing any g
     { field:'defaultPreset', value:'third-party' },
     { field:'defaultPreset', value:'' },
   ])
+  await h.dispose()
+})
+
+
+// Deferred transport responses exercise the real refresh store and event
+// subscriber without timers, host mutation or model calls.
+function controlledCatalogHarness() {
+  const requests = []
+  const h = createHarness({
+    declaredAtMount: [MODERN],
+    catalogRequest() {
+      return new Promise((resolve, reject) => requests.push({ resolve, reject }))
+    },
+  })
+  const row = h.active(MODERN).find(r => r.options.id === 'permission')
+  return { h, requests, row, ...row.options.inject() }
+}
+
+const catalogResponse = value => ({
+  ok: true,
+  value: { options: [{ value, name: value }], defaultPreset: value },
+})
+
+function assertCatalog(snapshot, status, value) {
+  assert.equal(snapshot.status, status)
+  assert.equal(snapshot.value?.defaultPreset ?? null, value)
+}
+
+test('older successful catalog refresh cannot replace the latest completed result', async () => {
+  const { h, requests, catalog, refreshCatalog } = controlledCatalogHarness()
+  const latest = refreshCatalog()
+  assert.equal(requests.length, 2)
+  requests[1].resolve(catalogResponse('workspace-write'))
+  await latest
+  requests[0].resolve(catalogResponse('read-only'))
+  await h.flush()
+  assertCatalog(catalog.getSnapshot(), 'ready', 'workspace-write')
+  await h.dispose()
+})
+
+test('older catalog failures cannot replace the latest successful result', async () => {
+  const { h, requests, catalog, refreshCatalog } = controlledCatalogHarness()
+  const prior = refreshCatalog()
+  const latest = refreshCatalog()
+  requests[2].resolve(catalogResponse('read-only'))
+  await latest
+  requests[1].resolve({ ok: false })
+  await prior
+  assertCatalog(catalog.getSnapshot(), 'ready', 'read-only')
+  requests[0].reject(new Error('old request failed'))
+  await h.flush()
+  assertCatalog(catalog.getSnapshot(), 'ready', 'read-only')
+  await h.dispose()
+})
+
+test('older completions leave a newer pending catalog refresh loading with the held result', async () => {
+  const { h, requests, row, catalog, refreshCatalog } = controlledCatalogHarness()
+  requests[0].resolve(catalogResponse('read-only'))
+  await h.flush()
+  const old = refreshCatalog()
+  const latest = refreshCatalog()
+  assertCatalog(catalog.getSnapshot(), 'loading', 'read-only')
+  requests[1].resolve(catalogResponse('workspace-write'))
+  await old
+  assertCatalog(catalog.getSnapshot(), 'loading', 'read-only')
+  assert.equal(componentProps(row, 'Menu').anchor.props.disabled, true)
+  requests[2].resolve(catalogResponse('workspace-write'))
+  await latest
+  assertCatalog(catalog.getSnapshot(), 'ready', 'workspace-write')
+  assert.equal(componentProps(row, 'Menu').anchor.props.disabled, false)
+  await h.dispose()
+})
+
+test('catalog cleanup ignores outstanding results and stale refresh callbacks', async () => {
+  const { h, requests, catalog, refreshCatalog } = controlledCatalogHarness()
+  const pending = refreshCatalog()
+  const held = catalog.getSnapshot()
+  await h.dispose()
+  requests[0].resolve(catalogResponse('read-only'))
+  requests[1].reject(new Error('request failed after disposal'))
+  await pending
+  await h.flush()
+  assert.equal(catalog.getSnapshot(), held)
+  h.emitCatalogChanged()
+  await refreshCatalog()
+  assert.equal(requests.length, 2)
+  assert.equal(catalog.getSnapshot(), held)
+})
+
+test('catalog change events race safely with manual refresh, including a latest failed response', async () => {
+  const { h, requests, catalog, refreshCatalog } = controlledCatalogHarness()
+  requests[0].resolve(catalogResponse('read-only'))
+  await h.flush()
+  const old = refreshCatalog()
+  h.emitCatalogChanged()
+  assert.equal(requests.length, 3)
+  requests[2].resolve({ ok: false })
+  await h.flush()
+  assertCatalog(catalog.getSnapshot(), 'error', null)
+  requests[1].resolve(catalogResponse('workspace-write'))
+  await old
+  assertCatalog(catalog.getSnapshot(), 'error', null)
+  h.emitCatalogChanged()
+  assert.equal(requests.length, 4)
+  requests[3].resolve(catalogResponse('read-only'))
+  await h.flush()
+  assertCatalog(catalog.getSnapshot(), 'ready', 'read-only')
   await h.dispose()
 })
