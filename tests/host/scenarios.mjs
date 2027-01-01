@@ -130,9 +130,9 @@ async function createInPanel(lab, expected, enabled) {
   await sessionFacts(lab, id, expected, enabled)
   const permission = page.getByRole('button', { name: /访问模式，当前/ })
   await permission.waitFor()
-  const composerLabel = expected === 'auto' && record.version === '0.4.1-alpha.1' ? '自动' : labels[expected]
+  const composerLabel = expected === 'auto' && ['0.4.1-alpha.1','0.4.1-alpha.2'].includes(record.version) ? '自动' : labels[expected]
   const ariaLabel=await permission.getAttribute('aria-label')
-  assert.ok(expected === 'auto' && record.version === '0.4.1-alpha.1' ? ariaLabel.endsWith(composerLabel) : ariaLabel.includes(composerLabel))
+  assert.ok(expected === 'auto' && ['0.4.1-alpha.1','0.4.1-alpha.2'].includes(record.version) ? ariaLabel.endsWith(composerLabel) : ariaLabel.includes(composerLabel))
   const model = page.locator('[data-slot="conversation.input.model"] button').first()
   await model.click()
   const summary = page.locator('[data-model-menu-pane="agent-team"]')
@@ -150,7 +150,7 @@ async function createInPanel(lab, expected, enabled) {
 export async function baseline(lab, options) {
   const { rpc, page, home, record } = lab
   const catalog = await rpc('permissionPresets/catalog')
-  const nativeAuto = options.version === '0.4.1-alpha.1'
+  const nativeAuto = ['0.4.1-alpha.1','0.4.1-alpha.2'].includes(options.version)
   const expectedDefault = options.official === 'auto' && !options.auto ? 'workspace-write' : options.official ?? 'workspace-write'
   assert.equal(catalog.defaultPreset, expectedDefault)
   record.catalog = { defaultPreset: catalog.defaultPreset, defaultOptions: catalog.defaultOptions.map(x=>x.value), autoRequiresConfirmation: catalog.options.find(x=>x.value==='auto')?.requiresConfirmation ?? false }
@@ -226,7 +226,7 @@ export async function configureAuto(lab, options) {
   await confirm.waitFor()
   assert.equal(await confirm.isEnabled(), false)
   record.riskDialogText = (await confirm.locator('xpath=ancestor::*[@role="dialog"][1]').innerText()).slice(0,1200)
-  if (['0.2.5', '0.2.6'].includes(options.pluginVersion)) {
+  if (['0.2.5', '0.2.6', '0.2.7'].includes(options.pluginVersion)) {
     assert.match(record.riskDialogText,/配置的审查模型/)
     assert.match(record.riskDialogText,/安全的操作可能跳过审查/)
     assert.match(record.riskDialogText,/宿主版本和设置/)

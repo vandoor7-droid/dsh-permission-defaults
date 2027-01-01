@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { startLab } from './lab.mjs'
 import * as scenarios from './scenarios.mjs'
 
-const versions = ['0.2.2-rc.5','0.3.0-rc.4','0.3.0-rc.5','0.4.0-alpha.1','0.4.0-rc.1','0.4.0-rc.2','0.4.0-alpha.3','0.4.1-alpha.1']
+const versions = ['0.2.2-rc.5','0.3.0-rc.4','0.3.0-rc.5','0.4.0-alpha.1','0.4.0-rc.1','0.4.0-rc.2','0.4.0-alpha.3','0.4.1-alpha.1','0.4.1-alpha.2']
 const { values: args } = parseArgs({ options: {
   root: { type: 'string' }, hosts: { type: 'string' }, store: { type: 'string' },
   tarball: { type: 'string' }, browser: { type: 'string' }, 'plugin-version': { type: 'string' },

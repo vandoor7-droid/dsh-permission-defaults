@@ -99,7 +99,7 @@ export function apply(ctx, config) {
       service.set(agent.session, desired)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      warnOnce('set:' + desired, 'permission-defaults: could not apply preset "' + desired + '" (' + message + '); the new session keeps the official default')
+      warnOnce('set:' + desired, 'permission-defaults: could not apply preset "' + desired + '" (' + message + '); this failed write is not retried; check the current session preset and sandbox/approval settings because the host may have committed some changes')
     }
   }
 

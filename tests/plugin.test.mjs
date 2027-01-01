@@ -11,6 +11,7 @@ function harness(options = {}) {
     current: 'workspace-write',
     nativePreset: null,
     setError: null,
+    setPartial: false,
     configError: null,
     teamDesired: '',
     nativeTeamDefault: false,
@@ -41,7 +42,10 @@ function harness(options = {}) {
     current(session) { return pinned.get(session) ?? opts.current },
     set(session, name) {
       sets.push(name)
-      if (opts.setError) throw opts.setError
+      if (opts.setError) {
+        if (opts.setPartial) pinned.set(session, name)
+        throw opts.setError
+      }
       pinned.set(session, name)
     },
   }
@@ -237,6 +241,19 @@ test('set failures are caught and warned once', async () => {
   assert.match(h.warnings[0], /could not apply preset "auto-mode"/)
 })
 
+test('a later host write failure may leave a partial commit; warn accurately without retry or rollback', async () => {
+  const h = harness({ desired: 'read-only', names: ['workspace-write', 'read-only'], nativePreset: 'workspace-write', setError: new Error('sandbox append refused'), setPartial: true })
+  const fresh = agent()
+  await h.fire({ agent: fresh, source: 'startup' })
+  assert.deepEqual(h.sets, ['read-only'], 'the failed write is not retried or overwritten')
+  assert.equal(h.current(fresh.session), 'read-only', 'possible host-side partial mutation is not privately compensated')
+  assert.equal(h.warnings.length, 1)
+  assert.match(h.warnings[0], /sandbox append refused/)
+  assert.match(h.warnings[0], /this failed write is not retried; check the current session preset and sandbox\/approval settings/)
+  assert.match(h.warnings[0], /host may have committed some changes/)
+  assert.doesNotMatch(h.warnings[0], /keeps the official default|rolled back/)
+})
+
 test('config read failures never break creation', async () => {
   const h = harness({ configError: new Error('not ready') })
   await h.fire({ agent: agent(), source: 'startup' })
@@ -377,7 +394,7 @@ test('plugin metadata, bundle patch, client and locales are aligned', () => {
   const root = new URL('..', import.meta.url)
   const pkg = JSON.parse(fs.readFileSync(new URL('package.json', root), 'utf8'))
   assert.equal(pkg.name, 'dsh-permission-defaults')
-  assert.equal(pkg.version, '0.2.6')
+  assert.equal(pkg.version, '0.2.7')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
