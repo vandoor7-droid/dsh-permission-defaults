@@ -74,6 +74,7 @@ function createHarness({ initial, refresh, withSessions = true }) {
       return dispose
     },
     inject(deps, callback) {
+      if (Array.from(deps).includes('modelDirectories')) return { dispose() {} }
       assert.deepEqual(Array.from(deps), ['sessions'])
       if (!withSessions) return { dispose() {} }
       sessionInjections += 1

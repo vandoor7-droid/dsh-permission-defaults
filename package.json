@@ -1,8 +1,8 @@
 {
   "name": "dsh-permission-defaults",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "type": "module",
-  "description": "Choose the default permission preset and whether Agent Teams is enabled for new DSH sessions, without snapshotting permission presets or changing official Agent Teams config.",
+  "description": "Choose default permissions, Agent Teams and model-switch thinking levels for DSH, preserving official settings and explicit per-session choices.",
   "license": "MIT",
   "keywords": [
     "dsh-plugin",
@@ -13,7 +13,8 @@
     "auto-review",
     "agent-team",
     "agent-teams",
-    "team-mode"
+    "team-mode",
+    "reasoning-effort"
   ],
   "homepage": "https://github.com/vandoor7-droid/dsh-permission-defaults#readme",
   "repository": {

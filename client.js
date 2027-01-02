@@ -67,6 +67,13 @@ window.__ModuleLoader__.load({
       'team.on': 'On by default',
       'team.off': 'Off by default',
       'team.invalid': 'Saved setting is invalid; following the official default',
+      'effort.title': 'Default thinking level',
+      'effort.description': 'When switching the main conversation to another model, choose its closest supported thinking level (ties choose the higher level). Manual level changes, side conversations and subagents keep their own selection. Unordered or unavailable capability data uses the official default.',
+      'effort.followOfficial': 'Follow official default',
+      'effort.off': 'Off', 'effort.minimal': 'Minimal', 'effort.low': 'Low',
+      'effort.medium': 'Medium', 'effort.high': 'High', 'effort.xhigh': 'Extra high',
+      'effort.max': 'Max', 'effort.highest-available': 'Highest supported level',
+      'effort.invalid': 'Saved setting is invalid; following the official default',
     }
 
     const zh = {
@@ -98,6 +105,13 @@ window.__ModuleLoader__.load({
       'team.on': '默认开启',
       'team.off': '默认关闭',
       'team.invalid': '已保存的设置无效，将跟随官方默认',
+      'effort.title': '默认思考强度',
+      'effort.description': '主对话切换模型时选用最接近的可用思考强度（等距取较高档）。同模型手动切档、侧边对话及子代理不受影响；能力数据无可靠顺序或暂不可用时跟随官方默认。',
+      'effort.followOfficial': '跟随官方默认',
+      'effort.off': '关闭', 'effort.minimal': '极低', 'effort.low': '低',
+      'effort.medium': '中', 'effort.high': '高', 'effort.xhigh': '极高',
+      'effort.max': '最大', 'effort.highest-available': '此模型最高可用档',
+      'effort.invalid': '已保存的设置无效，将跟随官方默认',
     }
 
     const BUILTIN_LABELS = {
@@ -431,6 +445,406 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Catalog identifiers are provider-owned; these are display-policy ranks,
+    // not claims about equal numerical reasoning budgets between providers.
+    const EFFORT_FIELD = 'defaultReasoningEffort'
+    const EFFORT_FOLLOW = '__follow_official_reasoning_default__'
+    const EFFORT_HIGHEST = 'highest-available'
+    const EFFORT_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+    const EFFORT_ALIASES = Object.freeze({
+      none: 'off', disabled: 'off', minimum: 'minimal', med: 'medium',
+      'extra-high': 'xhigh', extra_high: 'xhigh', extrahigh: 'xhigh', maximum: 'max',
+    })
+    // Optional, read-only interoperability seam exported by Model Switch for
+    // exact active configuration-group twin routes. Never infer a twin from
+    // provider names or mutate the source-route resolver.
+    const MS_SOURCE_ROUTE = Symbol.for('dsh-model-switch.directory.source-route')
+    const RESOLVER_DECORATOR = Symbol.for('dsh-model-directory.resolver-decorator.v1')
+    const OFF_HIDDEN_PROVIDERS = new Set(['deepseek-account', 'deepseek-official'])
+    const effortRank = id => EFFORT_LEVELS.indexOf(Object.hasOwn(EFFORT_ALIASES, id) ? EFFORT_ALIASES[id] : id)
+    const validEffortPreference = value => value === '' || value === EFFORT_HIGHEST || EFFORT_LEVELS.includes(value)
+
+    function EffortDefaultRow(props) {
+      const t = typeof props.t === 'function' ? props.t : defaultTranslate
+      const ownForm = props.ownForm
+      const ownState = React.useSyncExternalStore(listener => ownForm.subscribe(listener), () => ownForm.getSnapshot())
+      const [open, setOpen] = React.useState(false)
+      const [saving, setSaving] = React.useState(false)
+      const configured = typeof ownState.value?.[EFFORT_FIELD] === 'string' ? ownState.value[EFFORT_FIELD] : ''
+      const valid = validEffortPreference(configured)
+      const selectedId = valid && configured ? configured : EFFORT_FOLLOW
+      const label = !valid ? t('effort.invalid') : selectedId === EFFORT_FOLLOW
+        ? t('effort.followOfficial') : t('effort.' + selectedId)
+      const busy = saving || ownState.status === 'loading' || ownState.writable !== true
+      if (ownState.status === 'unavailable') return null
+      const options = [EFFORT_FOLLOW, ...EFFORT_LEVELS, EFFORT_HIGHEST]
+      const onSelect = async id => {
+        setOpen(false)
+        if (!options.includes(id) || (valid && id === selectedId)) return
+        const latest = ownForm.getSnapshot()
+        if (latest.status !== 'ready' || latest.writable !== true) return
+        setSaving(true)
+        try { await ownForm.set(EFFORT_FIELD, id === EFFORT_FOLLOW ? '' : id) }
+        catch (_error) { /* shared form reloads after failure */ }
+        finally { setSaving(false) }
+      }
+      return h(React.Fragment, null,
+        h('style', { key: 'styles' }, ROW_CSS),
+        h('div', { className: 'dsh-pd-row' },
+          h('div', { className: 'dsh-pd-rowText' },
+            h('div', { className: 'dsh-pd-title' }, t('effort.title')),
+            h('div', { className: 'dsh-pd-desc' }, t('effort.description')),
+          ),
+          h(Menu, {
+            open, onClose: () => { setOpen(false) }, selectedId, onSelect,
+            items: options.map(id => ({ id, label: id === EFFORT_FOLLOW ? t('effort.followOfficial') : t('effort.' + id) })),
+            align: 'end', portal: true,
+            anchor: h('button', {
+              type: 'button', className: 'dsh-pd-selector', 'aria-haspopup': 'menu',
+              'aria-expanded': open, disabled: busy, onClick: () => { setOpen(value => !value) },
+            }, h('span', null, label), h(IconChevronDown, { className: 'dsh-pd-chevron' })),
+          }),
+        ),
+      )
+    }
+
+    // Only exact IDs from the advertised target model may be submitted. Unknown
+    // labels are not assigned numerical budgets. The host LlmModelReasoningInfo
+    // contract orders efforts from least to greatest; normalize custom labels
+    // by ordinal position, using known anchors when available. Contradictory
+    // or malformed metadata follows the host.
+    function resolveEffort(provider, reasoning, desired) {
+      if (!desired || !validEffortPreference(desired) || !Array.isArray(reasoning?.efforts)) return undefined
+      const all = reasoning.efforts
+      if (all.some(row => !row || typeof row.id !== 'string' || !row.id) || new Set(all.map(row => row.id)).size !== all.length) return undefined
+      const offered = all.filter(row => !OFF_HIDDEN_PROVIDERS.has(provider) || row.id !== 'off' || reasoning.defaultEffort === 'off')
+      if (offered.length === 0) return undefined
+      if (desired !== EFFORT_HIGHEST && offered.some(row => row.id === desired)) return desired
+      const ranks = offered.map(row => effortRank(row.id))
+      const anchors = ranks.flatMap((rank, index) => rank < 0 ? [] : [{ rank, index }])
+      if (anchors.some((anchor, index) => index > 0 && anchors[index - 1].rank > anchor.rank)) return undefined
+      if (desired === EFFORT_HIGHEST) {
+        // In-model ranking is guaranteed by the official catalog contract;
+        // highest remains meaningful even if an adapter names extra levels
+        // beyond our cross-model display scale.
+        return offered.at(-1).id
+      }
+      if (ranks.includes(-1)) {
+        if (anchors.some((anchor, index) => index > 0 && anchors[index - 1].rank >= anchor.rank)) return undefined
+        if (ranks.length === 1) return offered[0].id
+        if (anchors.length === 0) {
+          anchors.push({ rank: 0, index: 0 }, { rank: EFFORT_LEVELS.length - 1, index: ranks.length - 1 })
+        }
+        // Interpolate the ordinal ladder between known anchors, normalizing
+        // open ends to the standard display range if there is space. An
+        // unrankable custom effort beyond an extreme known anchor cannot
+        // improve on that anchor for a standard target inside the range.
+        if (anchors[0].index > 0 && anchors[0].rank > 0) anchors.unshift({ rank: 0, index: 0 })
+        if (anchors.at(-1).index < ranks.length - 1 && anchors.at(-1).rank < EFFORT_LEVELS.length - 1) {
+          anchors.push({ rank: EFFORT_LEVELS.length - 1, index: ranks.length - 1 })
+        }
+        for (let i = 1; i < anchors.length; i++) {
+          const left = anchors[i - 1]
+          const right = anchors[i]
+          for (let j = left.index; j <= right.index; j++) {
+            ranks[j] = left.rank + (right.rank - left.rank) * (j - left.index) / (right.index - left.index)
+          }
+        }
+      }
+      const target = effortRank(desired)
+      let best = ranks.findIndex(rank => rank >= 0)
+      if (best < 0) return undefined
+      for (let i = best + 1; i < ranks.length; i++) {
+        if (ranks[i] < 0) continue
+        const difference = Math.abs(ranks[i] - target) - Math.abs(ranks[best] - target)
+        if (difference < -1e-9 || (Math.abs(difference) <= 1e-9 && ranks[i] > ranks[best])) best = i
+      }
+      return offered[best].id
+    }
+
+    // Patch a single object, not a prototype or the transport. Cordis traces
+    // service calls through receiver proxies, so retain the method descriptor's
+    // actual function and pass the original call receiver. Restore only while
+    // our exact installed descriptor is still the owner.
+    function withoutInactiveResolvers(before) {
+      const visited = new Set()
+      let descriptor = before
+      for (let i = 0; i < 64; i++) {
+        if (descriptor === undefined) return undefined
+        const fn = descriptor.value
+        if (typeof fn !== 'function' || visited.has(fn)) return descriptor
+        visited.add(fn)
+        try {
+          const meta = Object.getOwnPropertyDescriptor(fn, RESOLVER_DECORATOR)?.value
+          if (meta?.key !== 'directoryFor' || typeof meta.isActive !== 'function' || meta.isActive() !== false
+            || !Object.hasOwn(meta, 'previous')) return descriptor
+          const previous = meta.previous
+          if (previous !== undefined && (previous === null || typeof previous !== 'object')) return descriptor
+          descriptor = previous
+        } catch (_error) { return descriptor }
+      }
+      return descriptor // bounded even if a third-party chain is malformed
+    }
+
+    function patchMethod(target, key, create, resolverActive) {
+      const actualBefore = Object.getOwnPropertyDescriptor(target, key)
+      if (actualBefore && !actualBefore.configurable) return undefined
+      const cooperate = key === 'directoryFor' && typeof resolverActive === 'function'
+      const before = cooperate ? withoutInactiveResolvers(actualBefore) : actualBefore
+      let found = before
+      for (let proto = Object.getPrototypeOf(target); !found && proto; proto = Object.getPrototypeOf(proto)) {
+        found = Object.getOwnPropertyDescriptor(proto, key)
+      }
+      if (!found || typeof found.value !== 'function' || (before && !before.configurable)) return undefined
+      const wrapper = create(found.value)
+      if (cooperate) Object.defineProperty(wrapper, RESOLVER_DECORATOR, {
+        value: Object.freeze({ key: 'directoryFor', previous: before && Object.freeze({ ...before }), isActive: resolverActive }),
+      })
+      const installed = { value: wrapper, configurable: true, enumerable: before?.enumerable ?? false, writable: true }
+      Object.defineProperty(target, key, installed)
+      const owns = () => {
+        const live = Object.getOwnPropertyDescriptor(target, key)
+        return live?.value === wrapper && live.configurable === installed.configurable
+          && live.enumerable === installed.enumerable && live.writable === installed.writable
+      }
+      return {
+        raw: found.value, owns,
+        restore() {
+          if (!owns()) return
+          const previous = cooperate ? withoutInactiveResolvers(before) : before
+          if (previous) Object.defineProperty(target, key, previous)
+          else Reflect.deleteProperty(target, key)
+        },
+      }
+    }
+
+    function installEffortDefaults(ctx, ownForm) {
+      ctx.inject(['sessions', 'modelDirectories'], scope => {
+        scope.effect(() => {
+          const sessions = scope.sessions
+          const models = scope.modelDirectories
+          if (typeof sessions?.list?.getSnapshot !== 'function' || typeof sessions?.list?.subscribe !== 'function'
+            || typeof sessions?.binding !== 'function' || typeof sessions?.subagentAddress !== 'function'
+            || typeof models?.catalogState?.getSnapshot !== 'function') return
+          let active = true
+          // The older MS projection has no source marker. Its publicly stored
+          // exact group entries can identify a known legacy twin, in which case
+          // this directory is left native until both plugins are upgraded.
+          let msForm
+          try { msForm = scope.configForms?.get('model-switch') } catch (_error) { /* optional */ }
+          const records = new Map()
+          const owners = new WeakMap()
+          let resolverPatch
+          const sameRoute = (a, b) => !!a && !!b && a.provider === b.provider && a.model === b.model
+          const validRoute = a => typeof a?.provider === 'string' && a.provider !== '' && typeof a?.model === 'string' && a.model !== ''
+          const sourceFor = (directory, route) => {
+            if (!validRoute(route)) return undefined
+            try {
+              const resolve = directory[MS_SOURCE_ROUTE]
+              if (typeof resolve !== 'function') return undefined
+              const source = resolve(route)
+              return validRoute(source) && source.model === route.model ? source : undefined
+            } catch (_error) { return undefined }
+          }
+          const sameVisibleRoute = (directory, a, b) => sameRoute(a, b)
+            || sameRoute(sourceFor(directory, a), b) || sameRoute(a, sourceFor(directory, b))
+            || sameRoute(sourceFor(directory, a), sourceFor(directory, b))
+          const aliasKey = route => validRoute(route) ? JSON.stringify([route.provider, route.model]) : ''
+          const unresolvedLegacyTwin = (directory, raw) => {
+            try {
+              const snapshot = msForm?.getSnapshot()
+              const groups = snapshot?.value?.configGroups
+              if (!Array.isArray(groups)) return false
+              return [raw.current, raw.pending].some(route => {
+                if (!validRoute(route) || sourceFor(directory, route) !== undefined) return false
+                return groups.some(group => {
+                  const id = typeof group?.groupId === 'string' ? group.groupId.trim() : ''
+                  return /^[A-Za-z0-9_-]{1,32}$/.test(id) && !id.toLowerCase().endsWith('-vision')
+                    && typeof group.mainProvider === 'string' && group.mainProvider.trim() !== ''
+                    && group.mainModel === route.model
+                    && (route.provider === 'ms-' + id || route.provider === 'ms-' + id + '-vision')
+                })
+              })
+            } catch (_error) { return false }
+          }
+          const trustedBinding = (id, requireOpen) => {
+            try {
+              if (!active || typeof id !== 'string' || !id) return undefined
+              const list = sessions.list.getSnapshot()
+              if (list?.phase !== 'ready' || !Array.isArray(list.ids) || !list.ids.includes(id)
+                || !Object.hasOwn(list.byId ?? {}, id)) return undefined
+              const row = list.byId[id]
+              if (!row || row.id !== id || row.origin !== undefined || row.parentId !== undefined || row.parentSessionId !== undefined
+                || sessions.subagentAddress(id) !== undefined) return undefined
+              const binding = sessions.binding(id)
+              if (!binding || binding.sessionId !== id || binding.session?.sessionId !== id) return undefined
+              const snap = binding.session.getSnapshot()
+              if (!snap || snap.sessionId !== id || snap.removed !== false || snap.subagent !== null
+                || (requireOpen && snap.openState !== 'open')) return undefined
+              return binding
+            } catch (_error) { return undefined }
+          }
+          const getPreference = () => {
+            try {
+              const state = ownForm.getSnapshot()
+              const choice = state.status === 'ready' ? state.value?.[EFFORT_FIELD] : undefined
+              return typeof choice === 'string' && validEffortPreference(choice) ? choice : ''
+            } catch (_error) { return '' }
+          }
+          const liveCatalog = raw => {
+            try {
+              const catalog = models.catalogState.getSnapshot()
+              // The native directory uses the shared catalog groups reference;
+              // an older or partial snapshot must never supply a replacement.
+              if (catalog?.status !== 'ready' || !Array.isArray(catalog.value?.groups)
+                || catalog.value.groups !== raw?.groups || !['ready', 'selecting'].includes(raw.status)) return undefined
+              return catalog
+            } catch (_error) { return undefined }
+          }
+          const targetEffort = (catalog, route, preference) => {
+            if (!validRoute(route)) return undefined
+            const groups = catalog.value.groups.filter(group => group?.id === route.provider && Array.isArray(group.models))
+            if (groups.length !== 1) return undefined
+            const matches = groups[0].models.filter(model => model?.id === route.model)
+            if (matches.length !== 1) return undefined
+            return resolveEffort(route.provider, matches[0].reasoning, preference)
+          }
+          const notify = record => {
+            for (const listener of [...record.listeners]) {
+              try { listener() } catch (_error) { /* no failure propagates to host */ }
+            }
+          }
+          const retire = record => {
+            record.enabled = false
+            for (const patch of record.patches.reverse()) {
+              try { patch.restore() } catch (_error) { /* another owner may remain */ }
+            }
+            notify(record)
+            record.listeners.clear()
+            records.delete(record.binding)
+            owners.delete(record.directory)
+          }
+          const ensureDirectory = (id, directory) => {
+            const binding = trustedBinding(id, false)
+            if (!binding || !directory || typeof directory !== 'object' || !directory.store) return
+            const old = records.get(binding)
+            if (old?.directory === directory) return
+            if (old) retire(old)
+            if (owners.has(directory)) return // directory reused across a binding: fail open
+            const record = { id, binding, directory, enabled: true, patches: [], listeners: new Set(), memo: undefined }
+            const allowed = () => active && record.enabled && trustedBinding(id, true) === binding
+              && record.patches.every(patch => patch.owns())
+            try {
+              const snapshotPatch = patchMethod(directory.store, 'getSnapshot', rawGet => function (...args) {
+                const raw = Reflect.apply(rawGet, this, args)
+                try {
+                  const preference = getPreference()
+                  if (!preference || !allowed() || !validRoute(raw?.current) || unresolvedLegacyTwin(directory, raw)) return raw
+                  const catalog = liveCatalog(raw)
+                  if (!catalog) return raw
+                  const aliases = [sourceFor(directory, raw.current), sourceFor(directory, raw.pending)]
+                  const aliasesKey = JSON.stringify(aliases.map(aliasKey))
+                  const memo = record.memo
+                  if (memo?.raw === raw && memo.catalog === catalog && memo.preference === preference && memo.aliasesKey === aliasesKey) return memo.view
+                  let changed = false
+                  const groups = raw.groups.map(group => {
+                    let groupChanged = false
+                    const nextModels = group.models.map(model => {
+                      const route = { provider: group.id, model: model.id }
+                      if (sameRoute(route, raw.current) || sameRoute(route, raw.pending) || aliases.some(alias => sameRoute(route, alias))) return model
+                      const effective = targetEffort(catalog, route, preference)
+                      if (effective === undefined || effective === model.reasoning.defaultEffort) return model
+                      groupChanged = true
+                      return { ...model, reasoning: { ...model.reasoning, defaultEffort: effective } }
+                    })
+                    if (!groupChanged) return group
+                    changed = true
+                    return { ...group, models: nextModels }
+                  })
+                  const view = changed ? { ...raw, groups } : raw
+                  record.memo = { raw, catalog, preference, aliasesKey, view }
+                  return view
+                } catch (_error) { return raw }
+              })
+              if (!snapshotPatch) return
+              record.patches.push(snapshotPatch)
+              const selectPatch = patchMethod(directory, 'select', rawSelect => function (selection, ...rest) {
+                let choice = selection
+                try {
+                  const preference = getPreference()
+                  if (preference && allowed() && validRoute(selection) && !('reasoningEffort' in selection)) {
+                    const raw = Reflect.apply(snapshotPatch.raw, directory.store, [])
+                    const previous = raw?.pending ?? raw?.current
+                    if (validRoute(previous) && !unresolvedLegacyTwin(directory, raw) && !sameVisibleRoute(directory, previous, selection)) {
+                      const catalog = liveCatalog(raw)
+                      const effective = catalog && targetEffort(catalog, selection, preference)
+                      if (effective !== undefined) choice = { ...selection, reasoningEffort: effective }
+                    }
+                  }
+                } catch (_error) { /* unknown metadata follows native selection */ }
+                // Exactly one original submission; preserve rejection/throw.
+                return Reflect.apply(rawSelect, this, [choice, ...rest])
+              })
+              if (!selectPatch) { retire(record); return }
+              record.patches.push(selectPatch)
+              const subscribePatch = patchMethod(directory.store, 'subscribe', rawSubscribe => function (listener, ...rest) {
+                const unsubscribe = Reflect.apply(rawSubscribe, this, [listener, ...rest])
+                if (typeof unsubscribe !== 'function' || !record.enabled || typeof listener !== 'function') return unsubscribe
+                record.listeners.add(listener)
+                return () => { record.listeners.delete(listener); return unsubscribe() }
+              })
+              if (!subscribePatch) { retire(record); return }
+              record.patches.push(subscribePatch)
+              records.set(binding, record)
+              owners.set(directory, record)
+            } catch (_error) { retire(record) }
+          }
+          try {
+            resolverPatch = patchMethod(models, 'directoryFor', original => function (id, ...rest) {
+              const directory = Reflect.apply(original, this, [id, ...rest])
+              if (active) ensureDirectory(id, directory)
+              return directory
+            }, () => active)
+          } catch (_error) { return }
+          if (!resolverPatch) return
+          // Recover already-materialized roots (for example after enabling this
+          // plugin with a composer open). Never retain a new Session binding.
+          const scan = () => {
+            if (!active) return
+            try {
+              for (const record of [...records.values()]) {
+                if (sessions.binding(record.id) !== record.binding) retire(record)
+                else notify(record)
+              }
+              const list = sessions.list.getSnapshot()
+              if (list?.phase !== 'ready' || !Array.isArray(list.ids) || !resolverPatch.owns()) return
+              for (const id of list.ids) {
+                const binding = trustedBinding(id, false)
+                if (!binding || records.has(binding)) continue
+                try { models.directoryFor(id) } catch (_error) { /* binding may retire */ }
+              }
+            } catch (_error) { /* host may be recomposing */ }
+          }
+          let stopList, stopForm, stopMsForm
+          const dispose = () => {
+            active = false
+            try { stopList?.() } catch (_error) {}
+            try { stopForm?.() } catch (_error) {}
+            try { stopMsForm?.() } catch (_error) {}
+            for (const record of [...records.values()]) retire(record)
+            try { resolverPatch.restore() } catch (_error) {}
+          }
+          try {
+            stopList = sessions.list.subscribe(scan)
+            stopForm = ownForm.subscribe(() => { for (const record of records.values()) notify(record) })
+            if (typeof msForm?.subscribe === 'function') stopMsForm = msForm.subscribe(() => { for (const record of records.values()) notify(record) })
+            scan()
+          } catch (_error) { dispose(); return }
+          return dispose
+        }, 'permission-defaults: session-local model effort defaults')
+      })
+    }
+
     /**
      * Reconcile the public session-list snapshot after a new root appears.
      * Host initialization is authoritative; this only asks the official client
@@ -645,8 +1059,16 @@ window.__ModuleLoader__.load({
             locale: LOCALE_NS,
             inject: injected,
           }, TeamDefaultRow)
+          const stopEffort = ctx.slots.register({
+            name: MODERN_SETTINGS_SLOT,
+            id: 'model-effort-default',
+            order: 2,
+            locale: LOCALE_NS,
+            inject: injected,
+          }, EffortDefaultRow)
           return () => {
             groupedSettings.set(false)
+            stopEffort()
             stopTeam()
             stopPermission()
           }
@@ -655,6 +1077,7 @@ window.__ModuleLoader__.load({
         const legacyInjected = () => ({ ...injected(), groupedSettings })
         const LegacyPermissionRow = hideWhenGrouped(PermissionRow)
         const LegacyTeamDefaultRow = hideWhenGrouped(TeamDefaultRow)
+        const LegacyEffortDefaultRow = hideWhenGrouped(EffortDefaultRow)
 
         // Compatibility fallback for DSH 0.2.2-rc.5 (and any host where the
         // grouped slot is unavailable). Same ids and shadowing priority as the
@@ -677,12 +1100,22 @@ window.__ModuleLoader__.load({
             locale: LOCALE_NS,
             inject: legacyInjected,
           }, LegacyTeamDefaultRow)
+          const stopEffort = ctx.slots.register({
+            name: LEGACY_SETTINGS_SLOT,
+            id: 'model-effort-default',
+            order: 2,
+            priority: -1,
+            locale: LOCALE_NS,
+            inject: legacyInjected,
+          }, LegacyEffortDefaultRow)
           return () => {
+            stopEffort()
             stopTeam()
             stopPermission()
           }
         })
 
+        installEffortDefaults(ctx, ownForm)
         installSessionListReconcile(ctx)
       },
     }

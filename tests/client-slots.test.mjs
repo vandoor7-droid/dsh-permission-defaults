@@ -202,7 +202,7 @@ function visibleListEntries(registrations) {
   })
 }
 
-test('legacy-only host registers both rows on settings.general.item and leaves the grouped slot pending', async () => {
+test('legacy-only host registers all three rows on settings.general.item and leaves the grouped slot pending', async () => {
   const h = createHarness()
   assert.equal(h.active().length, 0)
   assert.equal(h.pending(MODERN), true)
@@ -210,12 +210,12 @@ test('legacy-only host registers both rows on settings.general.item and leaves t
 
   h.declare(LEGACY)
   const rows = h.active()
-  assert.equal(rows.length, 2)
-  assert.deepEqual(rows.map(r => r.options.name), [LEGACY, LEGACY])
-  assert.deepEqual(rows.map(r => r.options.id), ['permission', 'agent-team-default'])
-  assert.deepEqual(rows.map(r => r.options.order), [0, 1])
-  assert.deepEqual(rows.map(r => r.options.priority), [-1, -1])
-  assert.deepEqual(rows.map(r => r.options.locale), ['permission-defaults', 'permission-defaults'])
+  assert.equal(rows.length, 3)
+  assert.deepEqual(rows.map(r => r.options.name), [LEGACY, LEGACY, LEGACY])
+  assert.deepEqual(rows.map(r => r.options.id), ['permission', 'agent-team-default', 'model-effort-default'])
+  assert.deepEqual(rows.map(r => r.options.order), [0, 1, 2])
+  assert.deepEqual(rows.map(r => r.options.priority), [-1, -1, -1])
+  assert.deepEqual(rows.map(r => r.options.locale), ['permission-defaults', 'permission-defaults', 'permission-defaults'])
   assert.equal(h.active(MODERN).length, 0)
   assert.equal(h.pending(MODERN), true)
   await h.dispose()
@@ -225,7 +225,7 @@ test('legacy rows render the real permission and team components while the group
   const h = createHarness()
   h.declare(LEGACY)
   await h.flush()
-  const [permission, team] = h.active()
+  const [permission, team, effort] = h.active()
 
   const legacyProps = permission.options.inject()
   assert.equal(typeof legacyProps.ownForm.subscribe, 'function')
@@ -244,6 +244,9 @@ test('legacy rows render the real permission and team components while the group
   assert.equal(countRows(teamTree), 1)
   assert.match(textOf(teamTree), /team\.title/)
   assert.match(JSON.stringify(teamTree), /dsh-pd-selector/)
+  const effortTree = renderRegistration(effort)
+  assert.equal(countRows(effortTree), 1)
+  assert.match(textOf(effortTree), /effort\.title/)
   await h.dispose()
 })
 
@@ -265,14 +268,14 @@ test('legacy permission row shadows the shipped priority-0 row with the same id 
 
 test('host with both slots renders exactly one set: grouped rows win and legacy wrappers return null', async () => {
   const h = createHarness({ declaredAtMount: [LEGACY, MODERN] })
-  assert.equal(h.active(MODERN).length, 2)
-  assert.equal(h.active(LEGACY).length, 2)
+  assert.equal(h.active(MODERN).length, 3)
+  assert.equal(h.active(LEGACY).length, 3)
   assert.equal(h.pending(MODERN), false)
 
   const modernRows = h.active(MODERN).map(renderRegistration)
   const legacyRows = h.active(LEGACY).map(renderRegistration)
-  assert.equal(modernRows.reduce((n, tree) => n + countRows(tree), 0), 2)
-  assert.deepEqual(legacyRows, [null, null])
+  assert.equal(modernRows.reduce((n, tree) => n + countRows(tree), 0), 3)
+  assert.deepEqual(legacyRows, [null, null, null])
   assert.equal(legacyRows.reduce((n, tree) => n + countRows(tree), 0), 0)
 
   const grouped = h.active(LEGACY)[0].options.inject().groupedSettings
@@ -285,14 +288,14 @@ test('grouped slot declared after the legacy slot hides already-rendered legacy 
   h.declare(LEGACY)
   await h.flush()
   const before = h.active(LEGACY).map(renderRegistration)
-  assert.equal(before.reduce((n, tree) => n + countRows(tree), 0), 2)
+  assert.equal(before.reduce((n, tree) => n + countRows(tree), 0), 3)
 
   h.declare(MODERN)
   const grouped = h.active(LEGACY)[0].options.inject().groupedSettings
   assert.equal(grouped.getSnapshot(), true)
-  assert.equal(h.active(MODERN).length, 2)
-  assert.equal(h.active(MODERN).map(renderRegistration).reduce((n, tree) => n + countRows(tree), 0), 2)
-  assert.deepEqual(h.active(LEGACY).map(renderRegistration), [null, null])
+  assert.equal(h.active(MODERN).length, 3)
+  assert.equal(h.active(MODERN).map(renderRegistration).reduce((n, tree) => n + countRows(tree), 0), 3)
+  assert.deepEqual(h.active(LEGACY).map(renderRegistration), [null, null, null])
   await h.dispose()
 })
 
@@ -302,16 +305,16 @@ test('losing the grouped declaration restores the legacy fallback and re-declari
   h.declare(MODERN)
   const grouped = h.active(LEGACY)[0].options.inject().groupedSettings
   assert.equal(grouped.getSnapshot(), true)
-  assert.equal(h.active(MODERN).length, 2)
+  assert.equal(h.active(MODERN).length, 3)
 
   h.undeclare(MODERN)
   assert.equal(grouped.getSnapshot(), false)
   assert.equal(h.active(MODERN).length, 0)
-  assert.equal(h.active(LEGACY).map(renderRegistration).reduce((n, tree) => n + countRows(tree), 0), 2)
+  assert.equal(h.active(LEGACY).map(renderRegistration).reduce((n, tree) => n + countRows(tree), 0), 3)
 
   h.declare(MODERN)
   assert.equal(grouped.getSnapshot(), true)
-  assert.equal(h.active(MODERN).length, 2)
+  assert.equal(h.active(MODERN).length, 3)
   assert.equal(h.active(LEGACY).map(renderRegistration).reduce((n, tree) => n + countRows(tree), 0), 0)
   await h.dispose()
 })
@@ -343,7 +346,7 @@ test('plugin dispose retires both slot registrations and pending waits', async (
   const h = createHarness()
   h.declare(LEGACY)
   h.declare(MODERN)
-  assert.equal(h.active().length, 4)
+  assert.equal(h.active().length, 6)
   await h.dispose()
   assert.equal(h.active().length, 0)
 })
@@ -579,5 +582,21 @@ test('catalog change events race safely with manual refresh, including a latest 
   requests[3].resolve(catalogResponse('read-only'))
   await h.flush()
   assertCatalog(catalog.getSnapshot(), 'ready', 'read-only')
+  await h.dispose()
+})
+
+
+test('effort setting has ordered options, ignores stale ids and saves only own config', async () => {
+  const h = createHarness({ declaredAtMount: [MODERN, LEGACY] })
+  await h.flush()
+  const row = h.active(MODERN).find(r => r.options.id === 'model-effort-default')
+  const menu = componentProps(row, 'Menu')
+  assert.deepEqual(Array.from(menu.items, row => row.id), ['__follow_official_reasoning_default__','off','minimal','low','medium','high','xhigh','max','highest-available'])
+  await menu.onSelect('invalid')
+  await menu.onSelect('high')
+  assert.deepEqual(h.calls.filter(c => c.field !== undefined), [{ field: 'defaultReasoningEffort', value: 'high' }])
+  const follow = componentProps(row, 'Menu')
+  await follow.onSelect('__follow_official_reasoning_default__')
+  assert.equal(h.form.getSnapshot().value.defaultReasoningEffort, '')
   await h.dispose()
 })

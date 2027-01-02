@@ -10,12 +10,13 @@ const { values: args } = parseArgs({ options: {
   root: { type: 'string' }, hosts: { type: 'string' }, store: { type: 'string' },
   tarball: { type: 'string' }, browser: { type: 'string' }, 'plugin-version': { type: 'string' },
   version: { type: 'string' }, scenario: { type: 'string', default: 'baseline' },
+  'ms-tarball': { type:'string' }, 'ms-order': {type:'string', default:'pd-first'},
   kind: { type: 'string', default: 'plugin' }, preset: { type: 'string', default: '' },
   team: { type: 'string', default: '' }, repeats: { type: 'string', default: '1' },
 } })
 for (const field of ['root','hosts','store','tarball','browser','plugin-version','version']) assert.ok(args[field], '--' + field + ' required')
 assert.ok(versions.includes(args.version), 'known host version required')
-assert.ok(['baseline','configure','configureAuto','nativeAutoSettings','hotAuto'].includes(args.scenario), 'unknown scenario')
+assert.ok(['baseline','configure','configureAuto','nativeAutoSettings','hotAuto','effort','effortMixed','effortPlan'].includes(args.scenario), 'unknown scenario')
 assert.ok(['plugin','panel','control','nativeOn','conflict','noauto','nativeAutoControl','nativeAutoFollow','nativeAutoOverride','nativeAutoAbsent'].includes(args.kind), 'unknown kind')
 assert.ok(Number.isInteger(Number(args.repeats)) && Number(args.repeats) > 0, 'positive repeats required')
 const root = resolve(args.root)
@@ -23,6 +24,9 @@ mkdirSync(root, { recursive: true })
 const opts = { root, hosts: resolve(args.hosts), store: resolve(args.store), tarball: resolve(args.tarball),
   browser: resolve(args.browser), pluginVersion: args['plugin-version'], version: args.version,
   preset: args.preset, team: args.team, auto: args.kind !== 'noauto' && args.kind !== 'nativeAutoAbsent', control: args.kind === 'control' || args.kind === 'nativeAutoControl',
+  effort: args.scenario.startsWith('effort'),
+  planFixture: args.scenario === 'effortPlan',
+  ...(args['ms-tarball'] ? { msTarball:resolve(args['ms-tarball']), msOrder:args['ms-order'] } : {}),
   panel: args.kind === 'panel', nativeOn: args.kind === 'nativeOn' || args.kind === 'nativeAutoOverride' || args.kind === 'nativeAutoControl', official: args.kind === 'conflict' ? 'read-only' : args.kind.startsWith('nativeAuto') ? 'auto' : undefined }
 for(let i = 0; i < Number(args.repeats); i++) {
   const record = { version: args.version, scenario: args.scenario, kind: args.kind, i }

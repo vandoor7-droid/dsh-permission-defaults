@@ -65,6 +65,43 @@ export async function startLab(options, record, exercise) {
   const env = isolatedEnvironment(home)
   const spawnOptions = { cwd: home, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
   const probe = createServer((req, res) => {
+    if (options.effort && req.method === 'POST' && req.url?.endsWith('/v1/chat/completions')) {
+      const chunks = []
+      req.on('data', chunk => chunks.push(chunk))
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        record.modelRequests++
+        const turns = body.messages?.filter(message => message.role === 'user').flatMap(message => typeof message.content === 'string' ? [message.content] : message.content?.map(part => part.text) ?? []) ?? []
+        // Main conversation messages carry an exact marker. The title/other
+        // auxiliary chains may quote it in a JSON prompt but must not be
+        // mistaken for the conversation request under test.
+        const marker = turns.findLast(text => typeof text === 'string' && /^pd-[a-z-]+$/.test(text))
+        ;(record.effortCalls ??= []).push({ path: req.url, model: body.model, reasoning_effort: body.reasoning_effort, marker, kind:marker?'main':'auxiliary' })
+        if (options.planFixture && marker === 'pd-plan-main' && !record.planAttempt) {
+          record.planAttempt = { tools: body.tools?.map(tool => tool.function?.name) ?? [], model: body.model }
+          if (record.planAttempt.tools.includes('exit_plan_mode') && body.stream === true) {
+            record.planAttempt.toolSent = true
+            const chunk = { id:'pd-plan-probe',object:'chat.completion.chunk',model:body.model }
+            const call = {index:0,id:'call-pd-fake-plan',type:'function',function:{name:'exit_plan_mode',arguments:JSON.stringify({plan:'# Virtual fixture plan\n\n- Verify the switch.\n- Return a fake response.'})}}
+            res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'})
+            res.write('data: '+JSON.stringify({...chunk,choices:[{index:0,delta:{role:'assistant',tool_calls:[call]},finish_reason:null}]})+'\n\n')
+            res.write('data: '+JSON.stringify({...chunk,choices:[{index:0,delta:{},finish_reason:'tool_calls'}]})+'\n\n')
+            res.end('data: [DONE]\n\n');return
+          }
+        }
+        const chunk = { id: 'probe', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta: { role: 'assistant', content: 'Virtual fixture reply' }, finish_reason: null }] }
+        if (body.stream) {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+          res.write('data: '+JSON.stringify(chunk)+'\n\n')
+          res.write('data: '+JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })+'\n\n')
+          res.end('data: [DONE]\n\n')
+        } else {
+          res.writeHead(200,{ 'content-type':'application/json' })
+          res.end(JSON.stringify({id:'probe',object:'chat.completion',model:body.model,choices:[{index:0,message:{role:'assistant',content:'Virtual fixture reply'},finish_reason:'stop'}],usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2}}))
+        }
+      })
+      return
+    }
     record.modelRequests++
     res.writeHead(400, { 'content-type': 'application/json' })
     res.end('{"error":{"message":"Unexpected model request in a no-inference test"}}')
@@ -94,6 +131,27 @@ export async function startLab(options, record, exercise) {
         provider: 'localprobe', model: 'fixture',
       } },
     ]
+    if (options.effort) {
+      const fixtures = (id, reasoningEfforts) => ({ id, name: id, contextWindow: 128000, maxTokens: 8192,
+        input: ['text'], reasoningEfforts })
+      const provider = (prefix, models, reasoning) => ({ displayName: prefix, apiKeyEnv:'PROBE_API_KEY', api:'openai-completions',
+        baseURL: baseURL.replace('/v1','/'+prefix+'/v1'), compat:{supportsReasoningEffort:true}, models,
+        ...(reasoning ? { reasoning } : {}) })
+      patch[0].config.providers = {
+        localprobe: provider('localprobe',[fixtures('fixture-a',{ low:'low',medium:'medium',high:'high' }),fixtures('fixture-b',{ low:'low',high:'high' }),fixtures('fixture-c',{ low:'low',high:'high',xhigh:'xhigh' })],'low'),
+        localplain: provider('localplain',[fixtures('fixture-plain',false)]),
+        localother: provider('localother',[fixtures('fixture-other',{off:'off',low:'low',high:'high'})]),
+        localfree: provider('localfree',[fixtures('fixture-free',{low:'low',high:'high'})]),
+      }
+      patch[1].config.model = 'fixture-a'
+    }
+    // The alpha host normally starts in PTC. This fixture sends the native
+    // classic exit_plan_mode tool and tests its UI card, so use the official
+    // legacy Standard preset selection in this disposable plan fixture only.
+    if (options.planFixture && version === '0.4.1-alpha.2') {
+      patch.push({ id: 'agent-preset-registry', config: { default: 'ptc',
+        selectedDefault: 'standard', legacyEnabled: true } })
+    }
     // Acknowledge the official preview notice in the isolated profile so it
     // does not repeatedly intercept unrelated settings/panel interactions.
     patch.push({ id: 'ui-settings-general', name: '@deepseek-ai/dsh-client-ui-settings-general', config: {
@@ -107,17 +165,25 @@ export async function startLab(options, record, exercise) {
         'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
       },
     } })
-    if (preset || team) patch.push({ id: 'permission-defaults', name: pkg, config: { defaultPreset: preset || '', defaultTeamMode: team || '' } })
+    if (preset || team || options.effort) patch.push({ id: 'permission-defaults', name: pkg, config: { defaultPreset: preset || '', defaultTeamMode: team || '', ...(options.effort ? { defaultReasoningEffort:'medium' } : {}) } })
+    if (options.msTarball) patch.push({ id:'model-switch', name:'dsh-model-switch', config:{
+      configGroupsEnabled:true, configGroups:[{ groupId:'pd-lab', label:'PD test group', mainProvider:'localprobe', mainModel:'fixture-a' }],
+    } })
     writeFileSync(join(profile, 'cordis.yml'), '[]\n')
     writeFileSync(join(profile, 'cordis.patch.yml'), dump(patch, { lineWidth: -1 }))
     const cliVersion = await cliRun(cli, ['--version'], spawnOptions)
     assert.equal(readJson(join(cliDir, 'package.json')).version, version)
     assert.ok(cliVersion.includes(version), 'CLI version mismatch: ' + cliVersion)
     if (!control) {
-      await cliRun(cli, ['plugin', '--profile', 'lab', 'add', tarball, '--ignore-scripts', '--prefer-offline',
-        '--cache-dir', join(options.store, 'metadata'),
-        '--store-dir', options.store], spawnOptions)
-      assert.deepEqual(readJson(manifest).dsh.profile.bundles, [...bundles, pkg])
+      const targets = options.msTarball
+        ? options.msOrder === 'ms-first' ? [[options.msTarball,'dsh-model-switch'],[tarball,pkg]] : [[tarball,pkg],[options.msTarball,'dsh-model-switch']]
+        : [[tarball,pkg]]
+      for (const [file] of targets) {
+        await cliRun(cli, ['plugin', '--profile', 'lab', 'add', file, '--ignore-scripts', '--prefer-offline',
+          '--cache-dir', join(options.store, 'metadata'), '--store-dir', options.store], spawnOptions)
+      }
+      assert.deepEqual(readJson(manifest).dsh.profile.bundles, [...bundles, ...targets.map(row=>row[1])])
+      if(options.msTarball) record.composedOrder = targets.map(row=>row[1])
       assert.equal(readJson(join(profile, 'node_modules', pkg, 'package.json')).version, options.pluginVersion)
     }
     // Keep the generated local access token and cookie in memory only.
@@ -165,6 +231,10 @@ export async function startLab(options, record, exercise) {
     })
     page = await context.newPage()
     page.setDefaultTimeout(15000)
+    if (options.effort) page.on('request', request => {
+      if (new URL(request.url()).pathname !== '/api/session/selectModel') return
+      try { (record.selectRequests ??= []).push(JSON.parse(request.postData()).payload.args.request) } catch (_error) {}
+    })
     page.on('pageerror', error => record.exceptions.push(error.name + ': ' + error.message))
     page.on('console', message => {
       if (message.type() === 'error' || /SlotAssemblyError|before registration/i.test(message.text())) {
@@ -196,7 +266,8 @@ export async function startLab(options, record, exercise) {
     if (stderr) writeFileSync(join(home, 'host.err'), stderr)
     record.hostErrors = stdout.split(/\r?\n/).filter(line => /SlotAssemblyError|before registration|\[E\]/i.test(line)).length
   }
-  assert.equal(record.modelRequests, 0, 'model requests')
+  if (options.effort) assert.ok(record.modelRequests > 0, 'expected local-only fake inference')
+  else assert.equal(record.modelRequests, 0, 'model requests')
   assert.deepEqual(record.externalRequests, [], 'external browser request attempts')
   assert.equal(record.stderrBytes, 0, 'Host stderr')
   assert.equal(record.hostErrors, 0, 'host errors')

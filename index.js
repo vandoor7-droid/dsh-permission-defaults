@@ -28,6 +28,7 @@ export const inject = ['permissionPresets']
 export const Config = z.object({
   defaultPreset: z.string().default('').volatile(),
   defaultTeamMode: z.string().default('').volatile(),
+  defaultReasoningEffort: z.string().default('').volatile(),
 })
 
 /**

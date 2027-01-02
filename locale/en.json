@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "New-session defaults",
-    "description": "Choose the default permission preset and whether Agent Teams is enabled for new sessions. Permission choices include Auto review and plugin-provided modes."
+    "description": "Choose default permissions and Agent Teams for new sessions, and a default thinking level when switching a main conversation model."
   }
 }

@@ -380,21 +380,23 @@ test('missing Agent Teams service leaves the permission feature working', async 
   assert.equal(h.warnings.length, 0)
 })
 
-test('Config exposes both plugin-owned preferences with empty defaults', () => {
+test('Config exposes three plugin-owned preferences with empty defaults', () => {
   const defaults = Config({})
   assert.equal(defaults.defaultPreset.get(), '')
   assert.equal(defaults.defaultTeamMode.get(), '')
+  assert.equal(defaults.defaultReasoningEffort.get(), '')
 
-  const configured = Config({ defaultPreset: 'auto-mode', defaultTeamMode: 'on' })
+  const configured = Config({ defaultPreset: 'auto-mode', defaultTeamMode: 'on', defaultReasoningEffort: 'high' })
   assert.equal(configured.defaultPreset.get(), 'auto-mode')
   assert.equal(configured.defaultTeamMode.get(), 'on')
+  assert.equal(configured.defaultReasoningEffort.get(), 'high')
 })
 
 test('plugin metadata, bundle patch, client and locales are aligned', () => {
   const root = new URL('..', import.meta.url)
   const pkg = JSON.parse(fs.readFileSync(new URL('package.json', root), 'utf8'))
   assert.equal(pkg.name, 'dsh-permission-defaults')
-  assert.equal(pkg.version, '0.2.7')
+  assert.equal(pkg.version, '0.3.0')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
